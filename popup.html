@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>URL Extractor</title>
+  <style>
+    body { font-family: Arial, sans-serif; width: 300px; }
+    #extract, #navigate, #exportInitialUrlsCsv, #exportScrapedDataCsv { margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <h3>URL Extractor</h3>
+  <button id="extract">Extract URLs</button>
+  <button id="navigate">Navigate URLs</button>
+  <button id="exportInitialUrlsCsv">Export Initial URLs as CSV</button>
+  <button id="exportScrapedDataCsv">Export Scraped Data as CSV</button>
+
+  <div id="status">
+    <p id="urlCount">Number of URLs: 0</p>
+    <p id="cumulativeUrlCount">Cumulative Length: 0</p>
+    <p id="crawlingProgress">Crawled: 0 / 0</p>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
