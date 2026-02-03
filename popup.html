@@ -1,18 +1,45 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <title>URL Extractor</title>
+  <title>GSC Buddy</title>
   <style>
-    body { font-family: Arial, sans-serif; width: 300px; }
-    #extract, #navigate, #exportInitialUrlsCsv, #exportScrapedDataCsv { margin-top: 10px; }
+    body { 
+      font-family: Arial, sans-serif; 
+      width: 300px; 
+      display: grid; 
+      grid-template-columns: 1fr; 
+      gap: 10px; 
+    }
+    #exportInitialUrlsCsv, #exportScrapedDataCsv, #navigate, #checkboxLabel, #priorityUrlPathsLabel { display: none; }
   </style>
 </head>
 <body>
-  <h3>URL Extractor</h3>
-  <button id="extract">Extract URLs</button>
+  <h3>GSC Buddy</h3>
+  <button id="scrapeUrls">Scrape URLs</button>
+  <button id="scrapeXmlSitemap">Scrape XML Sitemap</button>
+  
+  <label>
+    <input type="checkbox" id="useDefaultValues" checked>
+    Use default values
+  </label>
+
+  <label id="checkboxLabel">
+    Delay between navigations (seconds):
+    <input type="number" id="navigationDelay" value="5" min="1">
+  </label>
+
+  <label id="priorityUrlPathsLabel">
+    Priority URL Paths (one per line):
+    <textarea id="priorityUrlPaths" rows="4" placeholder="Paste URLs here..."></textarea>
+    <button id="loadPastedUrlsButton">Load Pasted URLs</button>
+  </label>
+
   <button id="navigate">Navigate URLs</button>
+  <button id="pauseScraping">Pause Scraping</button>
+  <button id="resumeScraping">Resume Scraping</button>
   <button id="exportInitialUrlsCsv">Export Initial URLs as CSV</button>
   <button id="exportScrapedDataCsv">Export Scraped Data as CSV</button>
+  <button id="clearAll">Clear All</button>
 
   <div id="status">
     <p id="urlCount">Number of URLs: 0</p>
