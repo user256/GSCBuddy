@@ -55,6 +55,51 @@ document.addEventListener('DOMContentLoaded', async () => {
   } else {
     console.error('Load Pasted URLs button not found in the DOM.');
   }
+
+  // Add handler for grabbing properties from Search Console left navigation
+  const grabPropertiesBtn = document.getElementById('grabProperties');
+  if (grabPropertiesBtn) {
+    grabPropertiesBtn.addEventListener('click', async () => {
+      try {
+        const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (!activeTab) return alert('No active tab found');
+
+        const results = await chrome.scripting.executeScript({
+          target: { tabId: activeTab.id },
+          func: extractPropertiesFromPage
+        });
+
+        const props = results && results[0] && results[0].result ? results[0].result : [];
+        const filterValue = (document.getElementById('propertyFilter')?.value || '').trim().toLowerCase();
+
+        const filtered = filterValue
+          ? props.filter(p => p.resourceId.toLowerCase().includes(filterValue))
+          : props;
+
+        if (filtered.length === 0) return alert('No properties found with that filter.');
+
+        // Save just the resource ids (strings) into initialUrls for navigation
+        const resourceIds = filtered.map(p => p.resourceId);
+        await chrome.storage.local.set({ initialUrls: resourceIds });
+        document.getElementById('urlCount').textContent = `Number of URLs: ${resourceIds.length}`;
+        await chrome.storage.local.set({ cumulativeUrlLength: 0 });
+        document.getElementById('cumulativeUrlCount').textContent = `Cumulative Length: 0`;
+
+        updateUrlCountVisibility();
+        await chrome.storage.local.set({
+          navigateVisible: true,
+          exportInitialUrlsCsvVisible: true,
+          exportScrapedDataCsvVisible: true,
+          checkboxLabelVisible: true,
+          clearAllVisible: true
+        });
+        showButtons();
+      } catch (err) {
+        console.error('Error grabbing properties:', err);
+        alert('Failed to grab properties. See console for details.');
+      }
+    });
+  }
 });
 
 // Event listener to load the pasted URLs into the scraping queue
@@ -120,11 +165,19 @@ document.getElementById('scrapeUrls').addEventListener('click', async () => {
       return;
     }
 
+    let uId = '0';
+    if (activeTab && activeTab.url) {
+      const match = activeTab.url.match(/\/u\/(\d+)\//);
+      if (match) {
+        uId = match[1];
+      }
+    }
+
     // Store the activeTabId in chrome.storage.local for later use
     await chrome.storage.local.set({ activeTabId });
 
     // Use the stored activeTabId to update the tab
-    await chrome.tabs.update(activeTabId, { url: 'https://search.google.com/u/1/search-console' });
+    await chrome.tabs.update(activeTabId, { url: `https://search.google.com/u/${uId}/search-console` });
 
     chrome.tabs.onUpdated.addListener(function listener(tabId, changeInfo, tab) {
       if (tabId === activeTabId && changeInfo.status === 'complete') {
@@ -349,6 +402,15 @@ document.addEventListener('DOMContentLoaded', () => {
 // Function to handle the scraping process
 document.getElementById('navigate').addEventListener('click', async () => {
   try {
+    const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    let uId = '0';
+    if (activeTab && activeTab.url) {
+      const match = activeTab.url.match(/\/u\/(\d+)\//);
+      if (match) {
+        uId = match[1];
+      }
+    }
+
     await chrome.storage.local.set({ isPaused: false });
     const delayInput = document.getElementById('navigationDelay');
     const delayValue = delayInput ? parseInt(delayInput.value, 10) * 1000 : 5000;
@@ -379,7 +441,8 @@ document.getElementById('navigate').addEventListener('click', async () => {
             tabId: tabId,
             urls: urls,
             initialCumulativeLength: cumulativeLength,
-            delay: delayValue
+            delay: delayValue,
+            uId: uId
           }, (response) => {
             if (chrome.runtime.lastError) {
               console.error('Runtime error:', chrome.runtime.lastError.message);
@@ -469,6 +532,38 @@ function extractUrlsFromAllScriptTags() {
     }
   });
   return urls;
+}
+
+// Extract properties (resource_id values) from Search Console left navigation
+function extractPropertiesFromPage() {
+  const anchors = Array.from(document.querySelectorAll('a[href*="resource_id="]'));
+  const props = [];
+
+  anchors.forEach(a => {
+    try {
+      const href = a.getAttribute('href') || '';
+      const url = new URL(href, window.location.origin);
+      const encoded = url.searchParams.get('resource_id') || '';
+      if (!encoded) return;
+      // decode once (if encoded) and trim
+      const resourceId = decodeURIComponent(encoded).trim();
+      const label = (a.textContent || '').trim();
+      // avoid duplicates
+      if (!props.find(p => p.resourceId === resourceId)) {
+        props.push({ resourceId, label });
+      }
+    } catch (e) {
+      // ignore invalid hrefs
+    }
+  });
+
+  // If nothing found, attempt to parse visible nav items text as fallback
+  if (props.length === 0) {
+    const navItems = Array.from(document.querySelectorAll('div, span')).map(n => n.textContent || '');
+    // no-op fallback
+  }
+
+  return props;
 }
 
 function extractUrlsFromSitemap() {

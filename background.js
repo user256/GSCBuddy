@@ -9,7 +9,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     console.log("Tab ID received:", message.tabId);
     
     if (message.tabId) {
-      openNewTabAndNavigate(message.tabId, message.urls, message.initialCumulativeLength, message.delay);
+      openNewTabAndNavigate(message.tabId, message.urls, message.initialCumulativeLength, message.delay, message.uId);
     } else {
       console.error("Error: tabId is not provided.");
     }
@@ -25,7 +25,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     console.log("Tab ID received:", message.tabId);
 
     if (message.tabId) {
-      openNewTabAndNavigate(message.tabId, message.urls, message.initialCumulativeLength, message.delay)
+      openNewTabAndNavigate(message.tabId, message.urls, message.initialCumulativeLength, message.delay, message.uId)
         .then(() => {
           sendResponse({ success: true });
         })
@@ -45,7 +45,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;  // Indicates that the response will be sent asynchronously
 });
 
-async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delayValue) {
+async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delayValue, uId = '0') {
   if (!urls || urls.length === 0) {
     console.error('No URLs provided to navigate.');
     return;
@@ -60,7 +60,7 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
   await chrome.storage.local.set({ totalUrls });
 
   const gscResourceUrls = urls.map(url => 
-    `https://search.google.com/u/0/search-console/index?resource_id=${encodeURIComponent(url)}`
+    `https://search.google.com/u/${uId}/search-console/index?resource_id=${encodeURIComponent(url)}`
   );
 
   const lastState = await chrome.storage.local.get(['lastUrlIndex']);
@@ -115,7 +115,7 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
       if (stopScrapingFlag) break;
 
       const encodedResourceId = new URL(gscUrl).searchParams.get('resource_id');
-      const drillUrl = `https://search.google.com/u/0/search-console/index/drilldown?resource_id=${encodeURIComponent(encodedResourceId)}&item_key=${suffixes[j]}`;
+      const drillUrl = `https://search.google.com/u/${uId}/search-console/index/drilldown?resource_id=${encodeURIComponent(encodedResourceId)}&item_key=${suffixes[j]}`;
 
       let retry = true;
 
