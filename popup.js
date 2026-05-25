@@ -14,7 +14,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const priorityUrlPathsLabel = document.getElementById('priorityUrlPathsLabel');
   const loadPastedUrlsButton = document.getElementById('loadPastedUrlsButton');
 
-  useDefaultValuesCheckbox.addEventListener('change', function() {
+  useDefaultValuesCheckbox.addEventListener('change', function () {
     if (this.checked) {
       checkboxLabel.style.display = 'none';
       priorityUrlPathsLabel.style.display = 'none';
@@ -259,7 +259,7 @@ document.getElementById('scrapeXmlSitemap').addEventListener('click', async () =
               document.getElementById('cumulativeUrlCount').textContent = `Cumulative Length: 0`;
 
               // Make buttons visible and update visibility state
-              
+
               updateUrlCountVisibility();
               await chrome.storage.local.set({
                 navigateVisible: true,
@@ -268,7 +268,7 @@ document.getElementById('scrapeXmlSitemap').addEventListener('click', async () =
                 checkboxLabelVisible: true,
                 clearAllVisible: true
               });
-			  showButtons();
+              showButtons();
             }
           });
         }
@@ -383,7 +383,7 @@ document.getElementById('clearAll').addEventListener('click', async () => {
 });
 
 
-document.getElementById('useDefaultValues').addEventListener('change', function() {
+document.getElementById('useDefaultValues').addEventListener('change', function () {
   const checkboxLabel = document.getElementById('checkboxLabel');
   if (this.checked) {
     checkboxLabel.style.display = 'none';

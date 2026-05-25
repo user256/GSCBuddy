@@ -7,7 +7,7 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.action === "startScraping") {
     console.log("Tab ID received:", message.tabId);
-    
+
     if (message.tabId) {
       openNewTabAndNavigate(message.tabId, message.urls, message.initialCumulativeLength, message.delay, message.uId);
     } else {
@@ -59,7 +59,7 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
   const totalUrls = urls.length;
   await chrome.storage.local.set({ totalUrls });
 
-  const gscResourceUrls = urls.map(url => 
+  const gscResourceUrls = urls.map(url =>
     `https://search.google.com/u/${uId}/search-console/index?resource_id=${encodeURIComponent(url)}`
   );
 
@@ -139,7 +139,7 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
             );
           }
         });
-        
+
 
         if (is429?.[0]?.result) {
           backoffAttempts++;
