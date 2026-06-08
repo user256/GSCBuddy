@@ -4,45 +4,62 @@ chrome.runtime.onInstalled.addListener(() => {
   console.log("Extension installed");
 });
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.action === "startScraping") {
-    console.log("Tab ID received:", message.tabId);
-
-    if (message.tabId) {
-      openNewTabAndNavigate(message.tabId, message.urls, message.initialCumulativeLength, message.delay, message.uId);
-    } else {
-      console.error("Error: tabId is not provided.");
-    }
-  }
-});
-
 let stopScrapingFlag = false;
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  console.log(message)
-  if (message.action === "startScraping") {
-    stopScrapingFlag = false;  // Reset the stop flag when starting a new scraping session
-    console.log("Tab ID received:", message.tabId);
+  console.log(message);
 
+  if (message.action === "startScraping") {
+    stopScrapingFlag = false;
+    console.log("Tab ID received:", message.tabId);
     if (message.tabId) {
       openNewTabAndNavigate(message.tabId, message.urls, message.initialCumulativeLength, message.delay, message.uId)
-        .then(() => {
-          sendResponse({ success: true });
-        })
+        .then(() => sendResponse({ success: true }))
         .catch(error => {
           console.error('Error during navigation:', error);
           sendResponse({ success: false, error: error.message });
         });
     } else {
-      console.error("Error: tabId is not provided.");
       sendResponse({ success: false, error: "tabId is not provided" });
     }
+
   } else if (message.action === "stopScraping") {
-    stopScrapingFlag = true;  // Set the flag to stop scraping
+    stopScrapingFlag = true;
     sendResponse({ success: true });
+
+  } else if (message.action === "scrapeTab") {
+    const funcMap = {
+      extractUrlsFromAllScriptTags,
+      extractPropertiesFromPage,
+      extractUrlsFromSitemap,
+    };
+    const func = funcMap[message.func];
+    if (!func) { sendResponse({ ok: true }); return true; }
+
+    // Write a "pending" marker so the popup knows a scrape is in flight
+    chrome.storage.local.set({ scrapeTabResult: null, scrapeTabDone: false });
+    sendResponse({ ok: true }); // respond immediately — popup will poll storage
+
+    chrome.tabs.create({ url: message.url, active: false }, (tab) => {
+      chrome.tabs.onUpdated.addListener(function listener(tabId, changeInfo) {
+        if (tabId !== tab.id || changeInfo.status !== 'complete') return;
+        chrome.tabs.onUpdated.removeListener(listener);
+        chrome.scripting.executeScript(
+          { target: { tabId: tab.id }, func },
+          (results) => {
+            chrome.tabs.remove(tab.id);
+            // Store result so popup can pick it up whenever it (re-)opens
+            chrome.storage.local.set({
+              scrapeTabResult: results?.[0]?.result || [],
+              scrapeTabDone: true
+            });
+          }
+        );
+      });
+    });
   }
 
-  return true;  // Indicates that the response will be sent asynchronously
+  return true;
 });
 
 async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delayValue, uId = '0') {
@@ -71,6 +88,7 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
 
     const gscUrl = gscResourceUrls[i];
     await chrome.tabs.update(tabId, { url: gscUrl });
+    await waitForTabLoad(tabId);
     await wait(delayValue);
 
     while (await checkPauseState()) await wait(1000);
@@ -110,9 +128,17 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
     });
 
     const suffixes = suffixesResult?.[0]?.result || [];
+    const propertyName = new URL(gscUrl).searchParams.get('resource_id') || gscUrl;
+    await chrome.storage.local.set({
+      currentProperty: propertyName,
+      currentPropertyIndex: i + 1,
+      currentPropertyReports: suffixes.length,
+      currentReportIndex: 0,
+    });
 
     for (let j = 0; j < suffixes.length; j++) {
       if (stopScrapingFlag) break;
+      await chrome.storage.local.set({ currentReportIndex: j + 1 });
 
       const encodedResourceId = new URL(gscUrl).searchParams.get('resource_id');
       const drillUrl = `https://search.google.com/u/${uId}/search-console/index/drilldown?resource_id=${encodeURIComponent(encodedResourceId)}&item_key=${suffixes[j]}`;
@@ -123,6 +149,7 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
         retry = false;
 
         await chrome.tabs.update(tabId, { url: drillUrl });
+        await waitForTabLoad(tabId);
         await wait(delayValue);
 
         while (await checkPauseState()) await wait(1000);
@@ -166,8 +193,7 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
         }
       }
     }
-    await chrome.storage.local.set({ crawledUrls: `${i + 1} / ${gscResourceUrls.length}` });
-    await chrome.storage.local.set({ lastUrlIndex: i });
+    await chrome.storage.local.set({ crawledUrls: i + 1, lastUrlIndex: i });
   }
 
 
@@ -182,6 +208,41 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
 // Utility wait function
 function wait(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// Wait for a tab to finish loading, with a timeout fallback
+function waitForTabLoad(tabId, timeoutMs = 30000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      chrome.tabs.onUpdated.removeListener(listener);
+      resolve(); // proceed anyway after timeout
+    }, timeoutMs);
+
+    function listener(updatedTabId, changeInfo) {
+      if (updatedTabId === tabId && changeInfo.status === 'complete') {
+        clearTimeout(timer);
+        chrome.tabs.onUpdated.removeListener(listener);
+        resolve();
+      }
+    }
+
+    chrome.tabs.onUpdated.addListener(listener);
+
+    // Also check if the tab is already complete
+    chrome.tabs.get(tabId, (tab) => {
+      if (chrome.runtime.lastError) {
+        clearTimeout(timer);
+        chrome.tabs.onUpdated.removeListener(listener);
+        reject(new Error(chrome.runtime.lastError.message));
+        return;
+      }
+      if (tab.status === 'complete') {
+        clearTimeout(timer);
+        chrome.tabs.onUpdated.removeListener(listener);
+        resolve();
+      }
+    });
+  });
 }
 
 // Function to check if the scraping process should be paused
@@ -231,18 +292,61 @@ function extractAndLogDataFromPage() {
   return data;
 }
 
+// ── Page-injection functions (referenced by scrapeTab handler) ────────────
+
+function extractUrlsFromAllScriptTags() {
+  const urls = [];
+  document.querySelectorAll('script').forEach(tag => {
+    const c = tag.innerHTML;
+    if (c.includes('AF_initDataCallback') && c.includes('favicons')) {
+      const m = c.match(/data:\s*(\[\[.*?\]\]),\s*sideChannel/);
+      if (m) {
+        try {
+          JSON.parse(m[1].replace(/\\u003d/g, '=').replace(/\\u0026/g, '&'))
+            .forEach(sub => sub.forEach(item => {
+              if (typeof item[0] === 'string' && item[0].startsWith('http')) urls.push(item[0]);
+            }));
+        } catch (e) { console.error(e); }
+      }
+    }
+  });
+  return urls;
+}
+
+function extractPropertiesFromPage() {
+  const props = [];
+  document.querySelectorAll('a[href*="resource_id="]').forEach(a => {
+    try {
+      const url = new URL(a.getAttribute('href') || '', window.location.origin);
+      const id = decodeURIComponent(url.searchParams.get('resource_id') || '').trim();
+      if (id && !props.find(p => p.resourceId === id))
+        props.push({ resourceId: id, label: (a.textContent || '').trim() });
+    } catch (e) {}
+  });
+  return props;
+}
+
+function extractUrlsFromSitemap() {
+  const all = Array.from(document.querySelectorAll('loc')).map(l => l.textContent);
+  const count = u => all.filter(o => o.startsWith(u) && o !== u).length;
+  return all
+    .filter(u => count(u) >= 5)
+    .map(u => ({ u, c: count(u) }))
+    .sort((a, b) => b.c - a.c)
+    .map(i => i.u);
+}
+
 function saveResultsToFile(results) {
-  const blob = new Blob([JSON.stringify(results, null, 2)], { type: 'application/json' });
-  const url = window.URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'results.json';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
+  const jsonString = JSON.stringify(results, null, 2);
+  const dataUri = 'data:application/json;charset=utf-8,' + encodeURIComponent(jsonString);
+  chrome.downloads.download({
+    url: dataUri,
+    filename: 'results.json'
+  });
 }
 
 function exportScrapedDataToCsv(data, filename) {
+  if (!data || data.length === 0) return;
   const csvRows = [];
   const headers = Object.keys(data[0]);
   csvRows.push(headers.join(','));
@@ -256,12 +360,9 @@ function exportScrapedDataToCsv(data, filename) {
   }
 
   const csvContent = csvRows.join('\n');
-  const blob = new Blob([csvContent], { type: 'text/csv' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
+  const dataUri = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csvContent);
+  chrome.downloads.download({
+    url: dataUri,
+    filename: filename
+  });
 }
