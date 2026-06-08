@@ -7,11 +7,10 @@ chrome.runtime.onInstalled.addListener(() => {
 let stopScrapingFlag = false;
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  console.log(message);
-
   if (message.action === "startScraping") {
     stopScrapingFlag = false;
     console.log("Tab ID received:", message.tabId);
+
     if (message.tabId) {
       openNewTabAndNavigate(message.tabId, message.urls, message.initialCumulativeLength, message.delay, message.uId)
         .then(() => sendResponse({ success: true }))
@@ -20,43 +19,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ success: false, error: error.message });
         });
     } else {
+      console.error("Error: tabId is not provided.");
       sendResponse({ success: false, error: "tabId is not provided" });
     }
-
   } else if (message.action === "stopScraping") {
     stopScrapingFlag = true;
     sendResponse({ success: true });
-
-  } else if (message.action === "scrapeTab") {
-    const funcMap = {
-      extractUrlsFromAllScriptTags,
-      extractPropertiesFromPage,
-      extractUrlsFromSitemap,
-    };
-    const func = funcMap[message.func];
-    if (!func) { sendResponse({ ok: true }); return true; }
-
-    // Write a "pending" marker so the popup knows a scrape is in flight
-    chrome.storage.local.set({ scrapeTabResult: null, scrapeTabDone: false });
-    sendResponse({ ok: true }); // respond immediately — popup will poll storage
-
-    chrome.tabs.create({ url: message.url, active: false }, (tab) => {
-      chrome.tabs.onUpdated.addListener(function listener(tabId, changeInfo) {
-        if (tabId !== tab.id || changeInfo.status !== 'complete') return;
-        chrome.tabs.onUpdated.removeListener(listener);
-        chrome.scripting.executeScript(
-          { target: { tabId: tab.id }, func },
-          (results) => {
-            chrome.tabs.remove(tab.id);
-            // Store result so popup can pick it up whenever it (re-)opens
-            chrome.storage.local.set({
-              scrapeTabResult: results?.[0]?.result || [],
-              scrapeTabDone: true
-            });
-          }
-        );
-      });
-    });
   }
 
   return true;
@@ -68,7 +36,7 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
     return;
   }
 
-  let backoffAttempts = 0; // ← Tracks consecutive 429s
+  let backoffAttempts = 0;
 
   const results = {};
   let cumulativeLength = initialCumulativeLength || 0;
@@ -98,7 +66,7 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
       func: () => {
         const reasonSuffixMap = {
           "blocked due to access forbidden (403)": "CAMYMyAC",
-          "excluded by ‘noindex’ tag": "CAMYCCAC",
+          "excluded by 'noindex' tag": "CAMYCCAC",
           "page with redirect": "CAMYCyAC",
           "blocked by robots.txt": "CAMYByAC",
           "alternate page with proper canonical tag": "CAMYGCAC",
@@ -128,6 +96,8 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
     });
 
     const suffixes = suffixesResult?.[0]?.result || [];
+
+    // Track per-property progress for the popup
     const propertyName = new URL(gscUrl).searchParams.get('resource_id') || gscUrl;
     await chrome.storage.local.set({
       currentProperty: propertyName,
@@ -138,6 +108,7 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
 
     for (let j = 0; j < suffixes.length; j++) {
       if (stopScrapingFlag) break;
+
       await chrome.storage.local.set({ currentReportIndex: j + 1 });
 
       const encodedResourceId = new URL(gscUrl).searchParams.get('resource_id');
@@ -167,16 +138,15 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
           }
         });
 
-
         if (is429?.[0]?.result) {
           backoffAttempts++;
-          const backoffTime = Math.min(30, Math.pow(2, backoffAttempts)) * 60 * 1000; // exponential, capped at 30 mins
-          console.warn(`429 error detected (attempt ${backoffAttempts}). Backing off for ${backoffTime / 60000} min...`);
+          const backoffTime = Math.min(30, Math.pow(2, backoffAttempts)) * 60 * 1000;
+          console.warn(`429 detected (attempt ${backoffAttempts}). Backing off ${backoffTime / 60000} min...`);
           await wait(backoffTime);
           retry = true;
           continue;
         } else {
-          backoffAttempts = 0; // reset on success
+          backoffAttempts = 0;
         }
 
         const data = await chrome.scripting.executeScript({
@@ -193,10 +163,9 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
         }
       }
     }
+
     await chrome.storage.local.set({ crawledUrls: i + 1, lastUrlIndex: i });
   }
-
-
 
   if (!stopScrapingFlag) {
     saveResultsToFile(results);
@@ -205,17 +174,15 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
   }
 }
 
-// Utility wait function
 function wait(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-// Wait for a tab to finish loading, with a timeout fallback
 function waitForTabLoad(tabId, timeoutMs = 30000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       chrome.tabs.onUpdated.removeListener(listener);
-      resolve(); // proceed anyway after timeout
+      resolve();
     }, timeoutMs);
 
     function listener(updatedTabId, changeInfo) {
@@ -228,7 +195,6 @@ function waitForTabLoad(tabId, timeoutMs = 30000) {
 
     chrome.tabs.onUpdated.addListener(listener);
 
-    // Also check if the tab is already complete
     chrome.tabs.get(tabId, (tab) => {
       if (chrome.runtime.lastError) {
         clearTimeout(timer);
@@ -245,7 +211,6 @@ function waitForTabLoad(tabId, timeoutMs = 30000) {
   });
 }
 
-// Function to check if the scraping process should be paused
 async function checkPauseState() {
   return new Promise((resolve) => {
     chrome.storage.local.get(['isPaused'], (result) => {
@@ -255,114 +220,39 @@ async function checkPauseState() {
 }
 
 function extractAndLogDataFromPage() {
-  // Get the page heading (assuming there's only one with role="heading")
   const pageHeading = document.querySelector('div[class="Iq9klb"]').textContent.trim();
-
-  // Select all table rows with data
   const rowsWithUrls = document.querySelectorAll('tr[data-rowid]');
-
-  // Array to store the extracted data as objects
   const data = [];
 
   rowsWithUrls.forEach(row => {
-    // Extract URL
     const urlDiv = row.querySelector('.OOHai');
     let url = urlDiv ? urlDiv.textContent.trim() : null;
+    if (url) url = url.replace(/[^\x20-\x7E]/g, '').trim();
 
-    // Remove any unwanted characters using a regular expression
-    if (url) {
-      url = url.replace(/[^\x20-\x7E]/g, '').trim(); // Remove non-ASCII characters
-    }
-
-    // Extract Last Crawled Date
     const lastCrawledSpan = row.querySelector('td[data-numeric-value] .PkjLuf');
     const lastCrawled = lastCrawledSpan ? lastCrawledSpan.textContent.trim() : null;
 
-    // Create a data object and push to the array
-    const rowData = {
-      url: url,
-      lastCrawled: lastCrawled,
-      pageHeading: pageHeading
-    };
-
-    data.push(rowData);
-    console.log(rowData); // Log the data to the console
+    data.push({ url, lastCrawled, pageHeading });
   });
 
   return data;
 }
 
-// ── Page-injection functions (referenced by scrapeTab handler) ────────────
-
-function extractUrlsFromAllScriptTags() {
-  const urls = [];
-  document.querySelectorAll('script').forEach(tag => {
-    const c = tag.innerHTML;
-    if (c.includes('AF_initDataCallback') && c.includes('favicons')) {
-      const m = c.match(/data:\s*(\[\[.*?\]\]),\s*sideChannel/);
-      if (m) {
-        try {
-          JSON.parse(m[1].replace(/\\u003d/g, '=').replace(/\\u0026/g, '&'))
-            .forEach(sub => sub.forEach(item => {
-              if (typeof item[0] === 'string' && item[0].startsWith('http')) urls.push(item[0]);
-            }));
-        } catch (e) { console.error(e); }
-      }
-    }
-  });
-  return urls;
-}
-
-function extractPropertiesFromPage() {
-  const props = [];
-  document.querySelectorAll('a[href*="resource_id="]').forEach(a => {
-    try {
-      const url = new URL(a.getAttribute('href') || '', window.location.origin);
-      const id = decodeURIComponent(url.searchParams.get('resource_id') || '').trim();
-      if (id && !props.find(p => p.resourceId === id))
-        props.push({ resourceId: id, label: (a.textContent || '').trim() });
-    } catch (e) {}
-  });
-  return props;
-}
-
-function extractUrlsFromSitemap() {
-  const all = Array.from(document.querySelectorAll('loc')).map(l => l.textContent);
-  const count = u => all.filter(o => o.startsWith(u) && o !== u).length;
-  return all
-    .filter(u => count(u) >= 5)
-    .map(u => ({ u, c: count(u) }))
-    .sort((a, b) => b.c - a.c)
-    .map(i => i.u);
-}
-
 function saveResultsToFile(results) {
-  const jsonString = JSON.stringify(results, null, 2);
-  const dataUri = 'data:application/json;charset=utf-8,' + encodeURIComponent(jsonString);
-  chrome.downloads.download({
-    url: dataUri,
-    filename: 'results.json'
-  });
+  const dataUri = 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(results, null, 2));
+  chrome.downloads.download({ url: dataUri, filename: 'results.json' });
 }
 
 function exportScrapedDataToCsv(data, filename) {
   if (!data || data.length === 0) return;
-  const csvRows = [];
   const headers = Object.keys(data[0]);
-  csvRows.push(headers.join(','));
-
+  const rows = [headers.join(',')];
   for (const row of data) {
-    const values = headers.map(header => {
-      const val = row[header];
-      return typeof val === 'string' ? `"${val.replace(/"/g, '""')}"` : val;
-    });
-    csvRows.push(values.join(','));
+    rows.push(headers.map(h => {
+      const v = row[h];
+      return typeof v === 'string' ? `"${v.replace(/"/g, '""')}"` : v;
+    }).join(','));
   }
-
-  const csvContent = csvRows.join('\n');
-  const dataUri = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csvContent);
-  chrome.downloads.download({
-    url: dataUri,
-    filename: filename
-  });
+  const dataUri = 'data:text/csv;charset=utf-8,' + encodeURIComponent(rows.join('\n'));
+  chrome.downloads.download({ url: dataUri, filename });
 }

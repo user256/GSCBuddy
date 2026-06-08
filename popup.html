@@ -8,7 +8,6 @@
 
     :root {
       --violet: #6d4aff;
-      --violet-deep: #372580;
       --ink: #1b143f;
       --lavender: #f7f5ff;
       --lavender-2: #e2dbff;
@@ -27,339 +26,144 @@
       -webkit-font-smoothing: antialiased;
     }
 
-    /* ── Top bar ── */
+    /* Top bar */
     .topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
+      display: flex; align-items: center; justify-content: space-between;
       padding: 14px 16px 10px;
       border-bottom: 1px solid var(--gray-200);
+      background: var(--white);
     }
-    .topbar-brand {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-    }
+    .topbar-brand { display: flex; align-items: center; gap: 7px; }
     .topbar-icon {
-      width: 24px; height: 24px;
-      background: var(--violet);
-      border-radius: 7px;
-      display: flex; align-items: center; justify-content: center;
+      width: 24px; height: 24px; background: var(--violet);
+      border-radius: 7px; display: flex; align-items: center; justify-content: center;
     }
     .topbar-icon svg { width: 12px; height: 12px; fill: #fff; }
-    .topbar-title { font-size: 13px; font-weight: 700; color: var(--ink); letter-spacing: -0.2px; }
+    .topbar-title { font-size: 13px; font-weight: 700; color: var(--ink); }
     .step-dots { display: flex; gap: 5px; }
-    .dot {
-      width: 6px; height: 6px; border-radius: 50%;
-      background: var(--lavender-2);
-      transition: background 0.2s;
-    }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--lavender-2); transition: all 0.2s; }
     .dot.active { background: var(--violet); width: 16px; border-radius: 3px; }
-    .dot.done { background: var(--violet); opacity: 0.4; }
+    .dot.done { background: var(--violet); opacity: 0.35; }
 
-    /* ── Pages ── */
-    .page { display: none; padding: 20px 16px 22px; }
+    /* Pages */
+    .page { display: none; padding: 18px 16px 20px; }
     .page.active { display: block; }
 
     .page-eyebrow {
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--violet);
-      margin-bottom: 4px;
+      font-size: 10px; font-weight: 700; letter-spacing: 0.1em;
+      text-transform: uppercase; color: var(--violet); margin-bottom: 4px;
     }
-    .page-heading {
-      font-size: 18px;
-      font-weight: 700;
-      color: var(--ink);
-      letter-spacing: -0.3px;
-      margin-bottom: 4px;
-    }
-    .page-sub {
-      font-size: 12px;
-      color: var(--gray-500);
-      margin-bottom: 20px;
-      line-height: 1.5;
-    }
+    .page-heading { font-size: 18px; font-weight: 700; color: var(--ink); letter-spacing: -0.3px; margin-bottom: 4px; }
+    .page-sub { font-size: 12px; color: var(--gray-500); margin-bottom: 18px; line-height: 1.5; }
 
-    /* ── Source option rows (page 1) ── */
-    .option-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 20px; }
+    /* Option rows */
+    .option-list { display: flex; flex-direction: column; gap: 8px; }
     .option {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 11px 13px;
-      background: var(--white);
-      border: 1.5px solid var(--gray-200);
-      border-radius: 12px;
-      cursor: pointer;
-      transition: border-color 0.15s, box-shadow 0.15s;
-      position: relative;
+      background: var(--white); border: 1.5px solid var(--gray-200); border-radius: 12px;
+      cursor: pointer; transition: border-color 0.15s, box-shadow 0.15s; overflow: hidden;
     }
     .option:hover { border-color: var(--violet); }
-    .option.selected {
-      border-color: var(--violet);
-      box-shadow: 0 0 0 3px rgba(109,74,255,0.1);
-    }
+    .option.selected { border-color: var(--violet); box-shadow: 0 0 0 3px rgba(109,74,255,0.08); }
+    .option-header { display: flex; align-items: center; gap: 10px; padding: 11px 12px; }
     .option-icon {
-      width: 32px; height: 32px; flex-shrink: 0;
-      background: var(--lavender-2);
-      border-radius: 9px;
-      display: flex; align-items: center; justify-content: center;
+      width: 30px; height: 30px; background: var(--lavender-2); border-radius: 8px;
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     }
-    .option-icon svg { width: 15px; height: 15px; fill: var(--violet); }
-    .option-text { flex: 1; }
+    .option-icon svg { width: 14px; height: 14px; fill: var(--violet); }
     .option-label { font-size: 13px; font-weight: 600; color: var(--ink); }
     .option-desc { font-size: 11px; color: var(--gray-500); margin-top: 1px; }
     .option-radio {
-      width: 16px; height: 16px; border-radius: 50%;
-      border: 1.5px solid var(--gray-200);
-      display: flex; align-items: center; justify-content: center;
-      flex-shrink: 0;
-      transition: border-color 0.15s;
+      margin-left: auto; width: 16px; height: 16px; border-radius: 50%;
+      border: 1.5px solid var(--gray-200); display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     }
     .option.selected .option-radio { border-color: var(--violet); }
-    .option-radio-fill {
-      width: 8px; height: 8px; border-radius: 50%;
-      background: var(--violet);
-      display: none;
-    }
-    .option.selected .option-radio-fill { display: block; }
+    .option-radio-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--violet); display: none; }
+    .option.selected .option-radio-dot { display: block; }
 
-    /* Expandable sub-fields */
-    .option-fields {
-      display: none;
-      margin-top: 10px;
-      padding-top: 10px;
-      border-top: 1px solid var(--lavender-2);
-      flex-direction: column;
-      gap: 8px;
-    }
-    .option.selected .option-fields { display: flex; }
+    /* Expanded fields inside option */
+    .option-body { display: none; padding: 0 12px 12px; border-top: 1px solid var(--lavender-2); margin-top: 0; }
+    .option.selected .option-body { display: block; padding-top: 10px; }
 
-    /* ── Form elements ── */
+    /* Form */
+    .field { margin-bottom: 8px; }
     .field label {
-      display: block;
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--violet);
-      margin-bottom: 4px;
+      display: block; font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--violet); margin-bottom: 4px;
     }
     input[type="text"], input[type="number"], textarea {
-      width: 100%;
-      padding: 7px 10px;
-      font-size: 12px;
-      font-family: inherit;
-      border: 1.5px solid var(--gray-200);
-      border-radius: 9px;
-      background: var(--lavender);
-      color: var(--ink);
-      outline: none;
+      width: 100%; padding: 7px 10px; font-size: 12px; font-family: inherit;
+      border: 1.5px solid var(--gray-200); border-radius: 9px;
+      background: var(--lavender); color: var(--ink); outline: none;
       transition: border-color 0.15s, box-shadow 0.15s;
     }
-    input:focus, textarea:focus {
-      border-color: var(--violet);
-      box-shadow: 0 0 0 2px rgba(109,74,255,0.1);
-    }
+    input:focus, textarea:focus { border-color: var(--violet); box-shadow: 0 0 0 2px rgba(109,74,255,0.1); }
     textarea { resize: vertical; }
     .field-hint { font-size: 10px; color: var(--gray-500); margin-top: 3px; }
 
-    /* ── Buttons ── */
+    /* Buttons */
     .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      padding: 9px 18px;
-      font-size: 13px; font-weight: 600; font-family: inherit;
-      border-radius: 9999px; border: none; cursor: pointer;
-      transition: all 0.15s;
-      white-space: nowrap;
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      padding: 8px 16px; font-size: 12px; font-weight: 600; font-family: inherit;
+      border-radius: 9999px; border: none; cursor: pointer; transition: all 0.15s; white-space: nowrap;
     }
     .btn-primary { background: var(--violet); color: #fff; }
     .btn-primary:hover { background: #5a38e0; box-shadow: 0 2px 10px rgba(109,74,255,0.3); }
-    .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
-    .btn-outline {
-      background: transparent; color: var(--violet);
-      border: 1.5px solid var(--violet);
-    }
+    .btn-outline { background: transparent; color: var(--violet); border: 1.5px solid var(--violet); }
     .btn-outline:hover { background: var(--lavender-2); }
-    .btn-ghost {
-      background: var(--white); color: var(--ink);
-      border: 1.5px solid var(--gray-200);
-    }
+    .btn-ghost { background: var(--white); color: var(--ink); border: 1.5px solid var(--gray-200); }
     .btn-ghost:hover { border-color: #d1d5db; }
     .btn-danger { background: transparent; color: #dc2626; border: 1.5px solid #fecaca; }
     .btn-danger:hover { background: #fff1f2; }
     .btn-full { width: 100%; }
-    .btn-sm { padding: 6px 14px; font-size: 12px; }
+    .btn-sm { padding: 6px 12px; font-size: 11px; }
+    .btn-row { display: flex; gap: 6px; margin-top: 8px; }
+    .btn-row .btn { flex: 1; }
 
-    /* ── Page 2 config rows ── */
+    /* Page 2 config */
     .config-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 10px 0;
-      border-bottom: 1px solid var(--gray-200);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 0; border-bottom: 1px solid var(--gray-200);
     }
     .config-row:last-of-type { border-bottom: none; }
-    .config-key { font-size: 13px; font-weight: 500; color: var(--ink); }
-    .config-val { font-size: 12px; color: var(--gray-500); }
-
-    /* inline number input */
+    .config-key { font-size: 13px; font-weight: 500; }
+    .config-val { font-size: 12px; color: var(--gray-500); display: flex; align-items: center; gap: 4px; }
     input.inline-num {
-      width: 52px;
-      text-align: center;
-      padding: 4px 6px;
-      font-size: 12px;
-      border: 1.5px solid var(--gray-200);
-      border-radius: 8px;
-      background: var(--lavender);
-      color: var(--ink);
-      outline: none;
+      width: 48px; text-align: center; padding: 4px 6px; font-size: 12px; font-family: inherit;
+      border: 1.5px solid var(--gray-200); border-radius: 8px; background: var(--lavender); color: var(--ink); outline: none;
     }
     input.inline-num:focus { border-color: var(--violet); }
+    .config-actions { margin-top: 18px; display: flex; flex-direction: column; gap: 8px; }
 
-    /* toggle */
-    .toggle { position: relative; width: 32px; height: 18px; flex-shrink: 0; }
-    .toggle input { opacity: 0; width: 0; height: 0; position: absolute; }
-    .toggle-track {
-      position: absolute; inset: 0;
-      background: var(--gray-200); border-radius: 9999px;
-      cursor: pointer; transition: background 0.2s;
-    }
-    .toggle input:checked + .toggle-track { background: var(--violet); }
-    .toggle-thumb {
-      position: absolute; top: 2px; left: 2px;
-      width: 14px; height: 14px;
-      background: #fff; border-radius: 50%;
-      pointer-events: none; transition: transform 0.2s;
-    }
-    .toggle input:checked ~ .toggle-thumb { transform: translateX(14px); }
-
-    /* ── Page 3 — progress ── */
-    .progress-section { margin-bottom: 20px; }
-
-    .big-stat {
-      text-align: center;
-      padding: 18px 0 14px;
-    }
-    .big-stat-value {
-      font-size: 42px;
-      font-weight: 700;
-      color: var(--violet);
-      letter-spacing: -1px;
-      line-height: 1;
-    }
-    .big-stat-label {
-      font-size: 11px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--gray-500);
-      margin-top: 4px;
-    }
-
-    .stat-row {
-      display: flex;
-      gap: 8px;
-      margin-bottom: 16px;
-    }
-    .stat-pill {
-      flex: 1;
-      background: var(--white);
-      border: 1px solid var(--gray-200);
-      border-radius: 10px;
-      padding: 8px 6px;
-      text-align: center;
-    }
-    .stat-pill-val { font-size: 17px; font-weight: 700; color: var(--ink); }
-    .stat-pill-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: var(--gray-500); margin-top: 2px; }
+    /* Page 3 progress */
+    .big-stat { text-align: center; padding: 14px 0 12px; }
+    .big-stat-value { font-size: 44px; font-weight: 700; color: var(--violet); letter-spacing: -1px; line-height: 1; }
+    .big-stat-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--gray-500); margin-top: 4px; }
 
     .progress-block {
-      background: var(--white);
-      border: 1px solid var(--gray-200);
-      border-radius: 12px;
-      padding: 10px 12px;
-      margin-bottom: 10px;
+      background: var(--white); border: 1px solid var(--gray-200); border-radius: 12px;
+      padding: 10px 12px; margin-bottom: 10px;
     }
-    .progress-block-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      margin-bottom: 6px;
-    }
-    .progress-block-label {
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.07em;
-      color: var(--violet);
-    }
-    .progress-block-val {
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--ink);
-    }
-    .current-property {
-      font-size: 11px;
-      color: var(--gray-500);
-      word-break: break-all;
-    }
+    .progress-block-header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+    .progress-block-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: var(--violet); }
+    .progress-block-val { font-size: 12px; font-weight: 600; color: var(--ink); }
+    .progress-bar-track { height: 5px; background: var(--lavender-2); border-radius: 9999px; overflow: hidden; }
+    .progress-bar-fill { height: 100%; background: var(--violet); border-radius: 9999px; width: 0%; transition: width 0.5s ease; }
+    .progress-meta { display: flex; justify-content: space-between; font-size: 10px; color: var(--gray-500); margin-top: 4px; }
+    .current-property { font-size: 11px; color: var(--gray-500); margin-bottom: 6px; word-break: break-all; }
 
-    .progress-bar-track {
-      height: 5px; background: var(--lavender-2); border-radius: 9999px; overflow: hidden;
-      margin-bottom: 5px;
-    }
-    .progress-bar-fill {
-      height: 100%; background: var(--violet); border-radius: 9999px;
-      width: 0%; transition: width 0.5s ease;
-    }
-    .progress-meta {
-      display: flex; justify-content: space-between;
-      font-size: 11px; color: var(--gray-500);
-    }
-
-    .status-badge {
-      display: inline-flex; align-items: center; gap: 5px;
-      font-size: 11px; font-weight: 600;
-      padding: 3px 10px; border-radius: 9999px;
-      margin-bottom: 16px;
-    }
-    .status-badge.running { background: #ede9ff; color: var(--violet); }
-    .status-badge.paused { background: #fef3c7; color: #92400e; }
-    .status-badge.done { background: #d1fae5; color: #065f46; }
-    .status-badge-dot {
-      width: 6px; height: 6px; border-radius: 50%;
-      background: currentColor;
-      animation: pulse 1.4s ease-in-out infinite;
-    }
-    .status-badge.paused .status-badge-dot,
-    .status-badge.done .status-badge-dot { animation: none; }
-    @keyframes pulse {
-      0%, 100% { opacity: 1; } 50% { opacity: 0.3; }
-    }
-
-    .controls-row { display: flex; gap: 8px; margin-bottom: 10px; }
+    .controls-row { display: flex; gap: 8px; margin-bottom: 8px; }
     .controls-row .btn { flex: 1; }
-
+    .footer-actions { display: flex; align-items: center; justify-content: space-between; }
     .link-btn {
-      background: none; border: none; cursor: pointer;
-      font-size: 12px; color: var(--gray-500); font-family: inherit;
-      text-decoration: underline; text-decoration-color: transparent;
-      padding: 0;
+      background: none; border: none; cursor: pointer; font-size: 11px;
+      color: var(--gray-500); font-family: inherit; padding: 0; text-decoration: underline;
+      text-decoration-color: transparent;
     }
     .link-btn:hover { color: var(--ink); text-decoration-color: var(--ink); }
-
-    .footer-actions {
-      display: flex; align-items: center; justify-content: space-between;
-      margin-top: 6px;
-    }
   </style>
 </head>
 <body>
 
-  <!-- Top bar -->
   <div class="topbar">
     <div class="topbar-brand">
       <div class="topbar-icon">
@@ -374,7 +178,7 @@
     </div>
   </div>
 
-  <!-- ── Page 1: Discovery ── -->
+  <!-- Page 1: Source -->
   <div class="page active" id="page1">
     <div class="page-eyebrow">Step 1 of 3</div>
     <div class="page-heading">Where are your URLs?</div>
@@ -382,68 +186,68 @@
 
     <div class="option-list">
 
-      <div class="option" id="opt-gsc" data-source="gsc">
-        <div class="option-icon">
-          <svg viewBox="0 0 16 16"><path d="M8 1L2 4v4c0 3.3 2.5 6.4 6 7 3.5-.6 6-3.7 6-7V4L8 1z"/></svg>
+      <div class="option selected" id="opt-gsc">
+        <div class="option-header">
+          <div class="option-icon"><svg viewBox="0 0 16 16"><path d="M8 1L2 4v4c0 3.3 2.5 6.4 6 7 3.5-.6 6-3.7 6-7V4L8 1z"/></svg></div>
+          <div>
+            <div class="option-label">Search Console</div>
+            <div class="option-desc">Scrape properties from your GSC account</div>
+          </div>
+          <div class="option-radio"><div class="option-radio-dot"></div></div>
         </div>
-        <div class="option-text">
-          <div class="option-label">Search Console</div>
-          <div class="option-desc">Scrape properties from your GSC account</div>
-          <div class="option-fields">
-            <div class="field">
-              <label>Property filter <span style="font-weight:400;text-transform:none;letter-spacing:0">(optional)</span></label>
-              <input type="text" id="propertyFilter" placeholder="e.g. superbet or .br">
-              <div class="field-hint">Substring match — leave blank for all</div>
-            </div>
-            <div style="display:flex;gap:6px">
-              <button class="btn btn-primary btn-sm" id="scrapeUrls" style="flex:1">Scrape all</button>
-              <button class="btn btn-ghost btn-sm" id="grabProperties" style="flex:1">Filter &amp; load</button>
-            </div>
+        <div class="option-body">
+          <div class="field">
+            <label>Property filter <span style="font-weight:400;text-transform:none;letter-spacing:0">(optional)</span></label>
+            <input type="text" id="propertyFilter" placeholder="e.g. superbet or .br">
+            <div class="field-hint">Substring match — leave blank for all</div>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="scrapeUrls">Scrape all</button>
+            <button class="btn btn-ghost" id="grabProperties">Filter &amp; load</button>
           </div>
         </div>
-        <div class="option-radio"><div class="option-radio-fill"></div></div>
       </div>
 
-      <div class="option" id="opt-sitemap" data-source="sitemap">
-        <div class="option-icon">
-          <svg viewBox="0 0 16 16"><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z"/></svg>
-        </div>
-        <div class="option-text">
-          <div class="option-label">XML Sitemap</div>
-          <div class="option-desc">Load parent URLs from a sitemap file</div>
-          <div class="option-fields">
-            <div class="field">
-              <label>Sitemap URL</label>
-              <input type="text" id="sitemapUrlInput" value="https://www.casino.org/sitemap.xml">
-            </div>
-            <button class="btn btn-primary btn-sm btn-full" id="scrapeXmlSitemap">Load sitemap</button>
+      <div class="option" id="opt-sitemap">
+        <div class="option-header">
+          <div class="option-icon"><svg viewBox="0 0 16 16"><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z"/></svg></div>
+          <div>
+            <div class="option-label">XML Sitemap</div>
+            <div class="option-desc">Load parent URLs from a sitemap</div>
           </div>
+          <div class="option-radio"><div class="option-radio-dot"></div></div>
         </div>
-        <div class="option-radio"><div class="option-radio-fill"></div></div>
+        <div class="option-body">
+          <div class="field">
+            <label>Sitemap URL</label>
+            <input type="text" id="sitemapUrlInput" value="https://www.casino.org/sitemap.xml">
+          </div>
+          <button class="btn btn-primary btn-full" id="scrapeXmlSitemap">Load sitemap</button>
+        </div>
       </div>
 
-      <div class="option" id="opt-paste" data-source="paste">
-        <div class="option-icon">
-          <svg viewBox="0 0 16 16"><path d="M4 1h8a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1zm1 3v1h6V4H5zm0 3v1h6V7H5zm0 3v1h4v-1H5z"/></svg>
-        </div>
-        <div class="option-text">
-          <div class="option-label">Paste URLs</div>
-          <div class="option-desc">Manually enter or paste a list of URLs</div>
-          <div class="option-fields">
-            <div class="field">
-              <label>URLs — one per line</label>
-              <textarea id="priorityUrlPaths" rows="4" placeholder="https://example.com/&#10;https://example.com/blog/"></textarea>
-            </div>
-            <button class="btn btn-primary btn-sm btn-full" id="loadPastedUrlsButton">Load URLs</button>
+      <div class="option" id="opt-paste">
+        <div class="option-header">
+          <div class="option-icon"><svg viewBox="0 0 16 16"><path d="M4 1h8a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1zm1 3v1h6V4H5zm0 3v1h6V7H5zm0 3v1h4v-1H5z"/></svg></div>
+          <div>
+            <div class="option-label">Paste URLs</div>
+            <div class="option-desc">Manually enter a list of URLs</div>
           </div>
+          <div class="option-radio"><div class="option-radio-dot"></div></div>
         </div>
-        <div class="option-radio"><div class="option-radio-fill"></div></div>
+        <div class="option-body">
+          <div class="field">
+            <label>URLs — one per line</label>
+            <textarea id="priorityUrlPaths" rows="4" placeholder="https://example.com/&#10;https://example.com/blog/"></textarea>
+          </div>
+          <button class="btn btn-primary btn-full" id="loadPastedUrlsButton">Load URLs</button>
+        </div>
       </div>
 
     </div>
   </div>
 
-  <!-- ── Page 2: Configure & start ── -->
+  <!-- Page 2: Configure -->
   <div class="page" id="page2">
     <div class="page-eyebrow">Step 2 of 3</div>
     <div class="page-heading">Configure the run</div>
@@ -453,20 +257,20 @@
       <span class="config-key">URLs loaded</span>
       <span class="config-val" id="configUrlCount">0</span>
     </div>
-    <div class="config-row" id="delayRow">
+    <div class="config-row">
       <span class="config-key">Delay between pages</span>
       <span class="config-val">
         <input class="inline-num" type="number" id="navigationDelay" value="5" min="1"> s
       </span>
     </div>
 
-    <div style="margin-top:20px; display:flex; flex-direction:column; gap:8px;">
+    <div class="config-actions">
       <button class="btn btn-primary btn-full" id="navigate">Start scraping →</button>
       <button class="btn btn-ghost btn-full btn-sm" id="backToStep1">← Change source</button>
     </div>
   </div>
 
-  <!-- ── Page 3: Progress ── -->
+  <!-- Page 3: Progress -->
   <div class="page" id="page3">
     <div class="page-eyebrow">Step 3 of 3</div>
 
@@ -475,31 +279,25 @@
       <div class="big-stat-label">URLs found</div>
     </div>
 
-    <!-- Properties overall -->
     <div class="progress-block">
       <div class="progress-block-header">
         <span class="progress-block-label">Properties</span>
         <span class="progress-block-val"><span id="statPropCurrent">—</span> / <span id="statPropTotal">—</span></span>
       </div>
-      <div class="progress-bar-track">
-        <div class="progress-bar-fill" id="progressFill"></div>
-      </div>
+      <div class="progress-bar-track"><div class="progress-bar-fill" id="progressFill"></div></div>
       <div class="progress-meta">
         <span id="progressText">—</span>
         <span id="progressPct"></span>
       </div>
     </div>
 
-    <!-- Current property + its reports -->
     <div class="progress-block">
       <div class="progress-block-header">
         <span class="progress-block-label">Current property</span>
         <span class="progress-block-val"><span id="statRepCurrent">—</span> / <span id="statRepTotal">—</span> reports</span>
       </div>
       <div class="current-property" id="currentPropertyLabel">—</div>
-      <div class="progress-bar-track" style="margin-top:6px">
-        <div class="progress-bar-fill" id="reportFill"></div>
-      </div>
+      <div class="progress-bar-track"><div class="progress-bar-fill" id="reportFill"></div></div>
     </div>
 
     <div class="controls-row">
@@ -507,7 +305,6 @@
       <button class="btn btn-outline" id="resumeScraping" style="display:none">▶ Resume</button>
       <button class="btn btn-ghost" id="exportScrapedDataCsv">↓ CSV</button>
     </div>
-
     <div class="footer-actions">
       <button class="link-btn" id="exportInitialUrlsCsv">Export URL list</button>
       <button class="btn btn-danger btn-sm" id="clearAll">Reset</button>
