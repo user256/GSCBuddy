@@ -208,6 +208,26 @@
         </div>
       </div>
 
+      <div class="option" id="opt-grab-data">
+        <div class="option-header">
+          <div class="option-icon"><svg viewBox="0 0 16 16"><path d="M1 3h14v10H1V3zm2 2v6h10V5H3zm2 2h2v2H5V7zm4 0h2v2H9V7z"/></svg></div>
+          <div>
+            <div class="option-label">Grab index counts</div>
+            <div class="option-desc">Extract top-level index stats for all properties</div>
+          </div>
+          <div class="option-radio"><div class="option-radio-dot"></div></div>
+        </div>
+        <div class="option-body">
+          <div class="field">
+            <label>Properties</label>
+            <div class="field-hint">Loads properties from the current GSC tab.</div>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="loadPropertiesForData">Scrape all properties</button>
+          </div>
+        </div>
+      </div>
+
       <div class="option" id="opt-sitemap">
         <div class="option-header">
           <div class="option-icon"><svg viewBox="0 0 16 16"><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z"/></svg></div>
@@ -241,6 +261,35 @@
             <textarea id="priorityUrlPaths" rows="4" placeholder="https://example.com/&#10;https://example.com/blog/"></textarea>
           </div>
           <button class="btn btn-primary btn-full" id="loadPastedUrlsButton">Load URLs</button>
+        </div>
+      </div>
+
+      <div class="option" id="opt-index">
+        <div class="option-header">
+          <div class="option-icon"><svg viewBox="0 0 16 16"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm3.6 5.1L7.3 10.4a.7.7 0 0 1-1 0L4.4 8.5l1-1 1.4 1.4 3.8-3.8 1 1z"/></svg></div>
+          <div>
+            <div class="option-label">Request indexing</div>
+            <div class="option-desc">Bulk-submit URLs via URL Inspection</div>
+          </div>
+          <div class="option-radio"><div class="option-radio-dot"></div></div>
+        </div>
+        <div class="option-body">
+          <div class="field">
+            <label>Properties</label>
+            <button class="btn btn-ghost btn-full btn-sm" id="mapProperties">Auto-map from GSC account</button>
+            <div class="field-hint" id="mapStatus">No map loaded — quota is per property, so mapping every property that covers a URL multiplies your daily allowance.</div>
+          </div>
+          <div class="field">
+            <label>Single property <span style="font-weight:400;text-transform:none;letter-spacing:0">(fallback)</span></label>
+            <input type="text" id="indexProperty" placeholder="sc-domain:example.com">
+            <div class="field-hint">Used only if no property map is loaded</div>
+          </div>
+          <div class="field">
+            <label>URLs — one per line</label>
+            <textarea id="indexUrls" rows="4" placeholder="Paste URLs, or paste a previous run's CSV (including the header row) and it will be filtered automatically."></textarea>
+            <div class="field-hint" id="importStatus">Paste CSV straight from the export or a spreadsheet — submitted URLs are dropped for you.</div>
+          </div>
+          <button class="btn btn-primary btn-full" id="loadIndexQueue">Load queue</button>
         </div>
       </div>
 
@@ -281,7 +330,7 @@
 
     <div class="progress-block">
       <div class="progress-block-header">
-        <span class="progress-block-label">Properties</span>
+        <span class="progress-block-label" id="topBlockLabel">Properties</span>
         <span class="progress-block-val"><span id="statPropCurrent">—</span> / <span id="statPropTotal">—</span></span>
       </div>
       <div class="progress-bar-track"><div class="progress-bar-fill" id="progressFill"></div></div>
@@ -294,7 +343,7 @@
     <div class="progress-block">
       <div class="progress-block-header">
         <span class="progress-block-label">Current property</span>
-        <span class="progress-block-val"><span id="statRepCurrent">—</span> / <span id="statRepTotal">—</span> reports</span>
+        <span class="progress-block-val"><span id="statRepCurrent">—</span> / <span id="statRepTotal">—</span> <span id="repUnit">reports</span></span>
       </div>
       <div class="current-property" id="currentPropertyLabel">—</div>
       <div class="progress-bar-track"><div class="progress-bar-fill" id="reportFill"></div></div>

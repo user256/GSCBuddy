@@ -12,34 +12,57 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  function goToStep2(count) {
-    document.getElementById('configUrlCount').textContent = `${count} URL${count === 1 ? '' : 's'}`;
-    document.getElementById('page2Sub').textContent = `${count} URL${count === 1 ? '' : 's'} ready to scan.`;
+  function goToStep2(count, mode) {
+    document.getElementById('configUrlCount').textContent = mode === 'grab-data' ? `${count} propert${count === 1 ? 'y' : 'ies'}` : `${count} URL${count === 1 ? '' : 's'}`;
+    document.getElementById('page2Sub').textContent = mode === 'index'
+      ? `${count} URL${count === 1 ? '' : 's'} queued for indexing requests.`
+      : mode === 'grab-data'
+      ? `${count} propert${count === 1 ? 'y' : 'ies'} ready to grab counts.`
+      : `${count} URL${count === 1 ? '' : 's'} ready to scan.`;
+    document.getElementById('navigate').textContent = mode === 'index'
+      ? 'Start requesting →'
+      : mode === 'grab-data'
+      ? 'Start grabbing →' : 'Start scraping →';
     showPage(2);
   }
 
   // ── Option row selection ────────────────────────────────────────────────────
+  function selectOption(id) {
+    document.querySelectorAll('.option').forEach(o => o.classList.toggle('selected', o.id === id));
+  }
+
   document.querySelectorAll('.option').forEach(opt => {
     opt.querySelector('.option-header').addEventListener('click', () => {
-      document.querySelectorAll('.option').forEach(o => o.classList.remove('selected'));
-      opt.classList.add('selected');
+      selectOption(opt.id);
+      chrome.storage.local.set({ selectedOption: opt.id });
     });
   });
+
+  {
+    const { selectedOption } = await chrome.storage.local.get(['selectedOption']);
+    if (selectedOption) selectOption(selectedOption);
+  }
 
   // ── Restore state on popup open ─────────────────────────────────────────────
   const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (activeTab?.url) {
     const m = activeTab.url.match(/\/u\/(\d+)\//);
     if (m) await chrome.storage.local.set({ gscUserId: m[1] });
+
+    // Prefill the indexing property from the open GSC tab
+    try {
+      const rid = new URL(activeTab.url).searchParams.get('resource_id');
+      if (rid) document.getElementById('indexProperty').value = decodeURIComponent(rid);
+    } catch (e) {}
   }
 
   {
-    const state = await chrome.storage.local.get(['initialUrls', 'totalUrls']);
+    const state = await chrome.storage.local.get(['initialUrls', 'totalUrls', 'runMode']);
     if ((state.totalUrls || 0) > 0) {
       showPage(3);
       refreshProgress();
     } else if (state.initialUrls?.length > 0) {
-      goToStep2(state.initialUrls.length);
+      goToStep2(state.initialUrls.length, state.runMode);
     }
   }
 
@@ -71,7 +94,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           async (results) => {
             const urls = results?.[0]?.result || [];
             if (!urls.length) return alert('No properties found. Make sure you are logged in to GSC.');
-            await chrome.storage.local.set({ initialUrls: urls, cumulativeUrlLength: 0 });
+            await chrome.storage.local.set({ initialUrls: urls, cumulativeUrlLength: 0, runMode: 'scrape' });
             await chrome.storage.local.remove('lastUrlIndex');
             goToStep2(urls.length);
           }
@@ -96,10 +119,42 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!filtered.length) return alert('No properties found. Make sure you are on a GSC page.');
 
       const ids = filtered.map(p => p.resourceId);
-      await chrome.storage.local.set({ initialUrls: ids, cumulativeUrlLength: 0 });
+      await chrome.storage.local.set({ initialUrls: ids, cumulativeUrlLength: 0, runMode: 'scrape' });
       await chrome.storage.local.remove('lastUrlIndex');
       goToStep2(ids.length);
     } catch (e) { console.error(e); alert('Failed to grab properties. See console for details.'); }
+  });
+
+  // ── Grab Data ──────────────────────────────────────────────────────────────
+  document.getElementById('loadPropertiesForData').addEventListener('click', async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab) return;
+
+      let uId = '0';
+      if (tab.url) {
+        const m = tab.url.match(/\/u\/(\d+)\//);
+        if (m) { uId = m[1]; await chrome.storage.local.set({ gscUserId: uId }); }
+      }
+
+      await chrome.tabs.update(tab.id, { url: `https://search.google.com/u/${uId}/search-console` });
+
+      chrome.tabs.onUpdated.addListener(function listener(tabId, changeInfo) {
+        if (tabId !== tab.id || changeInfo.status !== 'complete') return;
+        chrome.tabs.onUpdated.removeListener(listener);
+
+        chrome.scripting.executeScript(
+          { target: { tabId: tab.id }, func: collectAllProperties },
+          async (results) => {
+            const urls = results?.[0]?.result || [];
+            if (!urls.length) return alert('No properties found. Make sure you are logged in to GSC.');
+            await chrome.storage.local.set({ initialUrls: urls, cumulativeUrlLength: 0, runMode: 'grab-data' });
+            await chrome.storage.local.remove('lastUrlIndex');
+            goToStep2(urls.length, 'grab-data');
+          }
+        );
+      });
+    } catch (e) { console.error(e); }
   });
 
   // ── Sitemap (navigates current tab, original behaviour) ────────────────────
@@ -120,7 +175,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           async (results) => {
             if (!results?.[0]?.result?.length) return;
             const urls = results[0].result;
-            await chrome.storage.local.set({ initialUrls: urls, cumulativeUrlLength: 0 });
+            await chrome.storage.local.set({ initialUrls: urls, cumulativeUrlLength: 0, runMode: 'scrape' });
             await chrome.storage.local.remove('lastUrlIndex');
             goToStep2(urls.length);
           }
@@ -136,8 +191,93 @@ document.addEventListener('DOMContentLoaded', async () => {
     const pasted = text.split('\n').map(u => u.trim()).filter(Boolean);
     const { initialUrls = [] } = await chrome.storage.local.get(['initialUrls']);
     const merged = pasted.concat(initialUrls);
-    await chrome.storage.local.set({ initialUrls: merged });
+    await chrome.storage.local.set({ initialUrls: merged, runMode: 'scrape' });
     goToStep2(merged.length);
+  });
+
+  // ── Request indexing queue ──────────────────────────────────────────────────
+  function setMapStatus(props) {
+    document.getElementById('mapStatus').textContent = props?.length
+      ? `${props.length} propert${props.length === 1 ? 'y' : 'ies'} mapped — URLs will be spread across every property that covers them.`
+      : 'No map loaded — quota is per property, so mapping every property that covers a URL multiplies your daily allowance.';
+  }
+
+  {
+    const { indexPropertyMap } = await chrome.storage.local.get(['indexPropertyMap']);
+    setMapStatus(indexPropertyMap);
+  }
+
+  document.getElementById('mapProperties').addEventListener('click', async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.url?.includes('search.google.com')) {
+        return alert('Open a GSC page first (ideally the property switcher / home), then click Auto-map.');
+      }
+
+      const results = await chrome.scripting.executeScript({
+        target: { tabId: tab.id }, func: collectAllProperties
+      });
+      const props = results?.[0]?.result || [];
+      if (!props.length) return alert('No properties found on this page. Try the GSC home page.');
+
+      await chrome.storage.local.set({ indexPropertyMap: props });
+      setMapStatus(props);
+    } catch (e) { console.error(e); alert('Failed to map properties. See console for details.'); }
+  });
+
+  // A file picker would destroy the popup before its change event fired, so
+  // CSV comes in by paste instead: detect a results export (comma- or
+  // tab-separated, e.g. copied out of Sheets), keep only the URLs that still
+  // need submitting, and rewrite the textarea in place.
+  const indexUrlsEl = document.getElementById('indexUrls');
+  const indexPropertyEl = document.getElementById('indexProperty');
+
+  // The popup is torn down every time it loses focus, so keep the in-progress
+  // form in storage rather than making the user retype it
+  function persistIndexForm() {
+    chrome.storage.local.set({
+      indexFormDraft: { urls: indexUrlsEl.value, property: indexPropertyEl.value }
+    });
+  }
+  indexUrlsEl.addEventListener('input', persistIndexForm);
+  indexPropertyEl.addEventListener('input', persistIndexForm);
+
+  {
+    const { indexFormDraft, selectedOption } = await chrome.storage.local.get(['indexFormDraft', 'selectedOption']);
+    if (indexFormDraft?.urls) indexUrlsEl.value = indexFormDraft.urls;
+    if (indexFormDraft?.property && !indexPropertyEl.value) indexPropertyEl.value = indexFormDraft.property;
+    if (!selectedOption && indexFormDraft?.urls) selectOption('opt-index');
+  }
+
+  indexUrlsEl.addEventListener('paste', (e) => {
+    const text = e.clipboardData?.getData('text') || '';
+    const filtered = filterResultsCsv(text);
+    if (!filtered) return; // not a results CSV — let it paste normally
+
+    e.preventDefault();
+    indexUrlsEl.value = filtered.urls.join('\n');
+    document.getElementById('importStatus').textContent = filtered.urls.length
+      ? `${filtered.urls.length} of ${filtered.total} pasted URLs still need submitting.`
+      : `All ${filtered.total} pasted URLs are already submitted or rejected — nothing left to queue.`;
+    persistIndexForm();
+  });
+
+  document.getElementById('loadIndexQueue').addEventListener('click', async () => {
+    const property = document.getElementById('indexProperty').value.trim();
+    const { indexPropertyMap = [] } = await chrome.storage.local.get(['indexPropertyMap']);
+    if (!property && !indexPropertyMap.length) {
+      return alert('Auto-map your properties or enter a single property resource id first.');
+    }
+
+    const text = document.getElementById('indexUrls').value.trim();
+    if (!text) return alert('No URLs pasted.');
+    const urls = text.split('\n').map(u => u.trim()).filter(Boolean);
+
+    await chrome.storage.local.set({
+      initialUrls: urls, indexProperty: property, cumulativeUrlLength: 0, runMode: 'index'
+    });
+    await chrome.storage.local.remove('lastUrlIndex');
+    goToStep2(urls.length, 'index');
   });
 
   // ── Back ────────────────────────────────────────────────────────────────────
@@ -154,8 +294,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       const delay = parseInt(document.getElementById('navigationDelay').value, 10) * 1000 || 5000;
-      const { initialUrls = [], cumulativeUrlLength = 0 } =
-        await chrome.storage.local.get(['initialUrls', 'cumulativeUrlLength']);
+      const { initialUrls = [], cumulativeUrlLength = 0, runMode = 'scrape', indexProperty = '', indexPropertyMap = [] } =
+        await chrome.storage.local.get(['initialUrls', 'cumulativeUrlLength', 'runMode', 'indexProperty', 'indexPropertyMap']);
 
       if (!initialUrls.length) return alert('No URLs loaded. Go back and load some first.');
 
@@ -173,8 +313,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         const tabId = win.tabs[0].id;
         await chrome.storage.local.set({ activeTabId: tabId });
         chrome.runtime.sendMessage(
-          { action: 'startScraping', tabId, urls: initialUrls,
-            initialCumulativeLength: cumulativeUrlLength, delay, uId },
+          runMode === 'index'
+            ? { action: 'startIndexing', tabId, urls: initialUrls,
+                property: indexProperty, properties: indexPropertyMap, delay, uId }
+            : runMode === 'grab-data'
+            ? { action: 'startGrabData', tabId, urls: initialUrls, delay, uId }
+            : { action: 'startScraping', tabId, urls: initialUrls,
+                initialCumulativeLength: cumulativeUrlLength, delay, uId },
           (response) => {
             if (chrome.runtime.lastError) console.error(chrome.runtime.lastError.message);
             else if (!response?.success) console.error('Nav error:', response?.error);
@@ -199,9 +344,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   // ── Progress display ────────────────────────────────────────────────────────
   async function refreshProgress() {
     const data = await chrome.storage.local.get([
-      'totalUrls', 'crawledUrls', 'cumulativeUrlLength', 'isPaused',
+      'totalUrls', 'crawledUrls', 'cumulativeUrlLength', 'isPaused', 'runMode',
       'currentProperty', 'currentPropertyIndex', 'currentPropertyReports', 'currentReportIndex'
     ]);
+
+    const isIndexMode = data.runMode === 'index';
+    const isGrabDataMode = data.runMode === 'grab-data';
+    document.querySelector('.big-stat-label').textContent =
+      isIndexMode ? 'Indexing requested' : isGrabDataMode ? 'Counts grabbed' : 'URLs found';
+    document.getElementById('topBlockLabel').textContent = isIndexMode ? 'URLs' : 'Properties';
+    document.querySelector('#page3 .progress-block:nth-of-type(2) .progress-block-label').textContent =
+      isIndexMode ? 'Submitting via' : 'Current property';
+    document.getElementById('repUnit').textContent = isIndexMode ? 'on this property' : isGrabDataMode ? 'pages' : 'reports';
 
     const total    = parseInt(data.totalUrls) || 0;
     const crawled  = parseInt(data.crawledUrls) || 0;
@@ -215,7 +369,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     const repPct   = repTotal > 0 ? Math.round((repIdx / repTotal) * 100) : 0;
 
     document.getElementById('bigFound').textContent        = found;
-    document.getElementById('statPropCurrent').textContent = propIdx || '—';
+    // In index mode the top block tracks URLs, and the lower block tracks
+    // progress within the property currently being submitted through
+    document.getElementById('statPropCurrent').textContent = (isIndexMode ? crawled : propIdx) || '—';
     document.getElementById('statPropTotal').textContent   = total || '—';
     document.getElementById('statRepCurrent').textContent  = repIdx || '—';
     document.getElementById('statRepTotal').textContent    = repTotal || '—';
@@ -225,7 +381,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       shortProp.length > 38 ? '…' + shortProp.slice(-36) : shortProp;
 
     document.getElementById('progressFill').style.width = `${pct}%`;
-    document.getElementById('progressText').textContent = total > 0 ? `${crawled} of ${total} properties` : '—';
+    document.getElementById('progressText').textContent =
+      total > 0 ? `${crawled} of ${total} ${isIndexMode ? 'URLs' : 'properties'}` : '—';
     document.getElementById('progressPct').textContent  = total > 0 ? `${pct}%` : '';
     document.getElementById('reportFill').style.width   = `${repPct}%`;
 
@@ -257,15 +414,71 @@ document.addEventListener('DOMContentLoaded', async () => {
   // ── Reset ───────────────────────────────────────────────────────────────────
   document.getElementById('clearAll').addEventListener('click', async () => {
     chrome.runtime.sendMessage({ action: 'stopScraping' }, () => {});
+    // Keep the per-day quota ledger and property map across resets — losing the
+    // ledger would let a same-day rerun overspend a property's manual quota
+    const keep = await chrome.storage.local.get(['indexQuota', 'indexPropertyMap']);
     await chrome.storage.local.clear();
+    await chrome.storage.local.set(keep);
     showPage(1);
-    document.querySelectorAll('.option').forEach(o => o.classList.remove('selected'));
-    document.getElementById('opt-gsc').classList.add('selected');
+    indexUrlsEl.value = '';
+    selectOption('opt-gsc');
   });
 
 });
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+// Pull the still-outstanding URLs out of a pasted results export. Returns null
+// when the text isn't one (no `url` header), so plain URL lists paste as-is.
+function filterResultsCsv(text) {
+  if (!text.trim()) return null;
+  const delimiter = text.slice(0, text.indexOf('\n') + 1 || undefined).includes('\t') ? '\t' : ',';
+  const rows = parseCsv(text, delimiter);
+  if (rows.length < 2) return null;
+
+  const headers = rows[0].map(h => h.trim().toLowerCase());
+  const urlCol = headers.indexOf('url');
+  if (urlCol === -1) return null;
+  const statusCol = headers.indexOf('status');
+
+  const done = ['requested', 'rejected'];
+  const body = rows.slice(1).filter(r => (r[urlCol] || '').trim().startsWith('http'));
+  const urls = [...new Set(
+    body
+      .filter(r => statusCol === -1 || !done.includes((r[statusCol] || '').trim().toLowerCase()))
+      .map(r => r[urlCol].trim())
+  )];
+
+  return { urls, total: body.length };
+}
+
+// Minimal CSV parser handling quoted fields with doubled-quote escapes —
+// enough for our own exports and spreadsheet copy-paste (tab-separated)
+function parseCsv(text, delimiter = ',') {
+  const rows = [];
+  let row = [], field = '', inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; }
+        else inQuotes = false;
+      } else field += ch;
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(field); field = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(field); field = '';
+      if (row.length > 1 || row[0] !== '') rows.push(row);
+      row = [];
+    } else field += ch;
+  }
+  row.push(field);
+  if (row.length > 1 || row[0] !== '') rows.push(row);
+  return rows;
+}
 
 function toCsv(data) {
   const headers = Object.keys(data[0]);
