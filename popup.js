@@ -43,17 +43,97 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (selectedOption) selectOption(selectedOption);
   }
 
+  function populateDropdowns(props) {
+    const groups = {};
+    props.forEach(p => {
+      const id = typeof p === 'string' ? p : p.resourceId;
+      let domain = id;
+      if (id.startsWith('sc-domain:')) domain = id.substring(10);
+      else if (id.startsWith('http')) {
+        try { domain = new URL(id).hostname; } catch(e){}
+      }
+      if (!groups[domain]) groups[domain] = [];
+      groups[domain].push(id);
+    });
+
+    const buildHTML = () => {
+      let html = '<option value="">All properties (or filter below)</option>';
+      for (const domain of Object.keys(groups).sort()) {
+        const items = groups[domain];
+        if (items.length > 1) {
+          html += `<optgroup label="${domain}">`;
+          html += `<option value="domain:${domain}">[All ${domain} properties]</option>`;
+          items.forEach(id => { html += `<option value="${id}">${id}</option>`; });
+          html += `</optgroup>`;
+        } else {
+          html += `<option value="${items[0]}">${items[0]}</option>`;
+        }
+      }
+      return html;
+    };
+
+    const html = buildHTML();
+    ['propertyDropdown', 'propertyDropdownData'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.innerHTML = html;
+        el.style.display = 'block';
+        el.addEventListener('change', (e) => {
+          const filterId = id === 'propertyDropdown' ? 'propertyFilter' : 'propertyFilterData';
+          const filterEl = document.getElementById(filterId);
+          if (filterEl) filterEl.disabled = !!e.target.value;
+          
+          const btnId = id === 'propertyDropdown' ? 'scrapeUrls' : 'loadPropertiesForData';
+          const btnEl = document.getElementById(btnId);
+          if (btnEl) btnEl.textContent = e.target.value ? 'Scrape selected' : 'Scrape all';
+        });
+      }
+    });
+  }
+
+  function getFilteredProperties(urls, dropdownVal, textFilterVal) {
+    if (dropdownVal) {
+      if (dropdownVal.startsWith('domain:')) {
+        const domain = dropdownVal.substring(7);
+        return urls.filter(u => {
+          const id = typeof u === 'string' ? u : u.resourceId;
+          if (id.startsWith('sc-domain:')) return id.substring(10) === domain;
+          try { return new URL(id).hostname === domain; } catch(e){ return false; }
+        });
+      }
+      return [dropdownVal];
+    } else if (textFilterVal) {
+      const lower = textFilterVal.toLowerCase();
+      return urls.filter(u => {
+        const id = typeof u === 'string' ? u : u.resourceId;
+        return id.toLowerCase().includes(lower);
+      });
+    }
+    return urls;
+  }
+
   // ── Restore state on popup open ─────────────────────────────────────────────
   const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (activeTab?.url) {
     const m = activeTab.url.match(/\/u\/(\d+)\//);
     if (m) await chrome.storage.local.set({ gscUserId: m[1] });
 
-    // Prefill the indexing property from the open GSC tab
     try {
       const rid = new URL(activeTab.url).searchParams.get('resource_id');
       if (rid) document.getElementById('indexProperty').value = decodeURIComponent(rid);
     } catch (e) {}
+
+    if (activeTab.url.includes('search.google.com')) {
+      try {
+        chrome.scripting.executeScript(
+          { target: { tabId: activeTab.id }, func: collectAllProperties },
+          (results) => {
+            const props = results?.[0]?.result || [];
+            if (props.length > 0) populateDropdowns(props);
+          }
+        );
+      } catch (e) {}
+    }
   }
 
   {
@@ -86,14 +166,16 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (tabId !== tab.id || changeInfo.status !== 'complete') return;
         chrome.tabs.onUpdated.removeListener(listener);
 
-        // GSC renders its property switcher client-side after load, so poll the
-        // page until properties appear (or we give up). Grab every property —
-        // both URL-prefix (script blob) and domain (nav links) types.
         chrome.scripting.executeScript(
           { target: { tabId: tab.id }, func: collectAllProperties },
           async (results) => {
-            const urls = results?.[0]?.result || [];
-            if (!urls.length) return alert('No properties found. Make sure you are logged in to GSC.');
+            let urls = results?.[0]?.result || [];
+            
+            const ddVal = document.getElementById('propertyDropdown')?.value;
+            const filterVal = document.getElementById('propertyFilter')?.value.trim();
+            urls = getFilteredProperties(urls, ddVal, filterVal);
+
+            if (!urls.length) return alert('No properties found matching criteria. Make sure you are logged in to GSC.');
             await chrome.storage.local.set({ initialUrls: urls, cumulativeUrlLength: 0, runMode: 'scrape' });
             await chrome.storage.local.remove('lastUrlIndex');
             goToStep2(urls.length);
@@ -101,28 +183,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         );
       });
     } catch (e) { console.error(e); }
-  });
-
-  // ── Filter & load from current GSC tab ─────────────────────────────────────
-  document.getElementById('grabProperties').addEventListener('click', async () => {
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab) return alert('No active tab found.');
-
-      const results = await chrome.scripting.executeScript({
-        target: { tabId: tab.id }, func: extractPropertiesFromPage
-      });
-
-      const props = results?.[0]?.result || [];
-      const filter = document.getElementById('propertyFilter').value.trim().toLowerCase();
-      const filtered = filter ? props.filter(p => p.resourceId.toLowerCase().includes(filter)) : props;
-      if (!filtered.length) return alert('No properties found. Make sure you are on a GSC page.');
-
-      const ids = filtered.map(p => p.resourceId);
-      await chrome.storage.local.set({ initialUrls: ids, cumulativeUrlLength: 0, runMode: 'scrape' });
-      await chrome.storage.local.remove('lastUrlIndex');
-      goToStep2(ids.length);
-    } catch (e) { console.error(e); alert('Failed to grab properties. See console for details.'); }
   });
 
   // ── Grab Data ──────────────────────────────────────────────────────────────
@@ -146,8 +206,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         chrome.scripting.executeScript(
           { target: { tabId: tab.id }, func: collectAllProperties },
           async (results) => {
-            const urls = results?.[0]?.result || [];
-            if (!urls.length) return alert('No properties found. Make sure you are logged in to GSC.');
+            let urls = results?.[0]?.result || [];
+            
+            const ddVal = document.getElementById('propertyDropdownData')?.value;
+            const filterVal = document.getElementById('propertyFilterData')?.value.trim();
+            urls = getFilteredProperties(urls, ddVal, filterVal);
+
+            if (!urls.length) return alert('No properties found matching criteria. Make sure you are logged in to GSC.');
             await chrome.storage.local.set({ initialUrls: urls, cumulativeUrlLength: 0, runMode: 'grab-data' });
             await chrome.storage.local.remove('lastUrlIndex');
             goToStep2(urls.length, 'grab-data');
@@ -353,7 +418,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.querySelector('.big-stat-label').textContent =
       isIndexMode ? 'Indexing requested' : isGrabDataMode ? 'Counts grabbed' : 'URLs found';
     document.getElementById('topBlockLabel').textContent = isIndexMode ? 'URLs' : 'Properties';
-    document.querySelector('#page3 .progress-block:nth-of-type(2) .progress-block-label').textContent =
+    document.getElementById('bottomBlockLabel').textContent =
       isIndexMode ? 'Submitting via' : 'Current property';
     document.getElementById('repUnit').textContent = isIndexMode ? 'on this property' : isGrabDataMode ? 'pages' : 'reports';
 

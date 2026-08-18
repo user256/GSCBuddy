@@ -197,13 +197,15 @@
         </div>
         <div class="option-body">
           <div class="field">
-            <label>Property filter <span style="font-weight:400;text-transform:none;letter-spacing:0">(optional)</span></label>
-            <input type="text" id="propertyFilter" placeholder="e.g. superbet or .br">
-            <div class="field-hint">Substring match — leave blank for all</div>
+            <label>Property Selection</label>
+            <select id="propertyDropdown" style="display:none; width: 100%; padding: 7px 10px; font-size: 12px; border: 1.5px solid var(--gray-200); border-radius: 9px; background: var(--lavender); color: var(--ink); margin-bottom: 8px;">
+              <option value="">All properties (or filter below)</option>
+            </select>
+            <input type="text" id="propertyFilter" placeholder="Filter e.g. superbet or .br">
+            <div class="field-hint">Select a domain, specific property, or type a filter.</div>
           </div>
           <div class="btn-row">
             <button class="btn btn-primary" id="scrapeUrls">Scrape all</button>
-            <button class="btn btn-ghost" id="grabProperties">Filter &amp; load</button>
           </div>
         </div>
       </div>
@@ -219,8 +221,12 @@
         </div>
         <div class="option-body">
           <div class="field">
-            <label>Properties</label>
-            <div class="field-hint">Loads properties from the current GSC tab.</div>
+            <label>Property Selection</label>
+            <select id="propertyDropdownData" style="display:none; width: 100%; padding: 7px 10px; font-size: 12px; border: 1.5px solid var(--gray-200); border-radius: 9px; background: var(--lavender); color: var(--ink); margin-bottom: 8px;">
+              <option value="">All properties (or filter below)</option>
+            </select>
+            <input type="text" id="propertyFilterData" placeholder="Filter e.g. superbet or .br">
+            <div class="field-hint">Select a domain, specific property, or type a filter.</div>
           </div>
           <div class="btn-row">
             <button class="btn btn-primary" id="loadPropertiesForData">Scrape all properties</button>
@@ -342,7 +348,7 @@
 
     <div class="progress-block">
       <div class="progress-block-header">
-        <span class="progress-block-label">Current property</span>
+        <span class="progress-block-label" id="bottomBlockLabel">Current property</span>
         <span class="progress-block-val"><span id="statRepCurrent">—</span> / <span id="statRepTotal">—</span> <span id="repUnit">reports</span></span>
       </div>
       <div class="current-property" id="currentPropertyLabel">—</div>
