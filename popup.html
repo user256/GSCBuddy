@@ -4,8 +4,6 @@
   <meta charset="utf-8">
   <title>GSC Buddy</title>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-
     :root {
       --violet: #6d4aff;
       --ink: #1b143f;
@@ -160,6 +158,27 @@
       text-decoration-color: transparent;
     }
     .link-btn:hover { color: var(--ink); text-decoration-color: var(--ink); }
+    .portal-setup-prompt {
+      margin-top: 12px; padding: 11px 12px; border: 1px solid var(--lavender-2);
+      border-radius: 10px; background: var(--lavender); font-size: 11px; line-height: 1.4;
+    }
+    .portal-setup-prompt strong { display: block; font-size: 12px; margin-bottom: 2px; }
+    .portal-setup-prompt .btn { margin-top: 8px; }
+
+    /* First-use data acknowledgement */
+    .data-use-consent { padding: 18px 16px 20px; }
+    .data-use-consent-card {
+      background: var(--white); border: 1px solid var(--gray-200); border-radius: 12px;
+      padding: 14px 12px;
+    }
+    .data-use-consent-copy { font-size: 12px; color: var(--gray-500); line-height: 1.5; }
+    .data-use-consent-copy p + p { margin-top: 10px; }
+    .consent-check {
+      display: flex; gap: 8px; align-items: flex-start; margin: 14px 0 10px;
+      font-size: 12px; line-height: 1.4; color: var(--ink); cursor: pointer;
+    }
+    .consent-check input { margin-top: 2px; flex-shrink: 0; }
+    .btn:disabled { cursor: not-allowed; opacity: 0.55; box-shadow: none; }
   </style>
 </head>
 <body>
@@ -176,13 +195,52 @@
       <div class="dot" id="dot2"></div>
       <div class="dot" id="dot3"></div>
     </div>
+    <button class="link-btn" id="portalConnectionButton" type="button" data-open-portal-connection>Set up Index Monitor</button>
   </div>
+
+  <section class="data-use-consent" id="dataUseConsent" hidden aria-labelledby="dataUseConsentTitle">
+    <div class="page-eyebrow">Before you start</div>
+    <div class="data-use-consent-card">
+      <h1 class="page-heading" id="dataUseConsentTitle">How GSC Buddy handles data</h1>
+      <div class="data-use-consent-copy">
+        <p>GSC Buddy reads the Google Search Console pages you choose to use, including property identifiers, report statuses and counts, and URL lists. It processes and stores run data locally in this browser so that runs can continue and you can export CSV files.</p>
+        <p>Index Monitor is optional. Nothing is sent to it unless you connect a server with an API token and the property is authorised in Index Monitor or you explicitly turn uploads on for that property. Only then are that property’s Page Indexing samples sent to the server you configured.</p>
+        <p>You can use GSC Buddy without connecting Index Monitor.</p>
+      </div>
+      <label class="consent-check" for="dataUseConsentCheck">
+        <input id="dataUseConsentCheck" type="checkbox">
+        <span>I understand and agree to this local processing and the optional, property-level Index Monitor upload.</span>
+      </label>
+      <div class="field-hint" id="dataUseConsentError" role="alert" aria-live="polite"></div>
+      <button class="btn btn-primary btn-full" id="acceptDataUseConsent" type="button" disabled>Continue</button>
+    </div>
+  </section>
 
   <!-- Page 1: Source -->
   <div class="page active" id="page1">
     <div class="page-eyebrow">Step 1 of 3</div>
     <div class="page-heading">Where are your URLs?</div>
     <div class="page-sub">Choose how to load the properties you want to audit.</div>
+    <button class="link-btn" id="viewLastRun" type="button" hidden style="margin-bottom:12px;">View last run &rarr;</button>
+    <div class="global-filter-block" style="background: #fff; padding: 16px; border-radius: 12px; border: 1.5px solid var(--gray-200); margin-bottom: 16px;">
+      <div class="field" style="margin-bottom:0;">
+        <label>Global Property Selection</label>
+        <select id="propertyDropdown" style="display:none; width: 100%; padding: 7px 10px; font-size: 12px; border: 1.5px solid var(--gray-200); border-radius: 9px; background: var(--lavender); color: var(--ink); margin-bottom: 8px;">
+          <option value="">All properties (or filter below)</option>
+        </select>
+        <input type="text" id="propertyFilter" placeholder="Filter e.g. superbet or .br">
+        <div class="field-hint">Select a domain, specific property, or type a filter.</div>
+      </div>
+      <div class="field" id="portalUploadPreference" style="margin:12px 0 0;" hidden>
+        <label style="display:flex;gap:7px;align-items:center;font-size:12px;font-weight:600;"><input id="portalUploadToggle" type="checkbox"> Send this property’s Page Indexing samples to Index Monitor</label>
+        <div class="field-hint" id="portalUploadToggleHint">Open a Search Console property to set its upload preference.</div>
+      </div>
+      <div class="portal-setup-prompt" id="portalConnectionPrompt" hidden>
+        <strong>Optional: send Page Indexing samples to Index Monitor</strong>
+        <span id="portalConnectionPromptCopy">Set up a dedicated connection now; after that, choose exactly which Search Console properties may upload.</span>
+        <button class="btn btn-outline btn-sm" type="button" data-open-portal-connection>Set up Index Monitor</button>
+      </div>
+    </div>
 
     <div class="option-list">
 
@@ -190,22 +248,43 @@
         <div class="option-header">
           <div class="option-icon"><svg viewBox="0 0 16 16"><path d="M8 1L2 4v4c0 3.3 2.5 6.4 6 7 3.5-.6 6-3.7 6-7V4L8 1z"/></svg></div>
           <div>
-            <div class="option-label">Search Console</div>
-            <div class="option-desc">Scrape properties from your GSC account</div>
+            <div class="option-label">Page Index Report</div>
+            <div class="option-desc">Extract missing/excluded URLs</div>
           </div>
           <div class="option-radio"><div class="option-radio-dot"></div></div>
         </div>
         <div class="option-body">
-          <div class="field">
-            <label>Property Selection</label>
-            <select id="propertyDropdown" style="display:none; width: 100%; padding: 7px 10px; font-size: 12px; border: 1.5px solid var(--gray-200); border-radius: 9px; background: var(--lavender); color: var(--ink); margin-bottom: 8px;">
-              <option value="">All properties (or filter below)</option>
-            </select>
-            <input type="text" id="propertyFilter" placeholder="Filter e.g. superbet or .br">
-            <div class="field-hint">Select a domain, specific property, or type a filter.</div>
+          <div class="field" style="display: flex; flex-direction: column; gap: 8px;">
+            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+              <input type="checkbox" id="taskPageIndex" checked>
+              <span>Page Index Report</span>
+            </label>
+            <div style="padding-left: 24px; margin-bottom: 8px;">
+              <select id="pagesFilterSelect" style="width: 100%; padding: 7px 10px; font-size: 12px; border: 1.5px solid var(--gray-200); border-radius: 9px; background: #fff; color: var(--ink);">
+                <option value="all">All known pages</option>
+                <option value="submitted">All submitted pages</option>
+              </select>
+            </div>
+            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+              <input type="checkbox" id="taskCrawlStats">
+              <span>Extract Crawl Stats (root/domain properties only)</span>
+            </label>
+            <div id="crawlStatsAuditOptions" hidden style="margin: 0 0 4px 24px; padding: 10px; border: 1px solid var(--gray-200); border-radius: 9px; background: var(--gray-50);">
+              <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 8px;">
+                <input type="checkbox" id="taskCrawlStatsAudit" checked>
+                <span>Make local anomaly audit CSV</span>
+              </label>
+              <label style="display:block; font-size:11px; color:var(--gray-600); margin-bottom:4px;">Known sitemap URLs (one per line, optional)</label>
+              <textarea id="crawlStatsSitemapUrls" rows="3" placeholder="Paste URLs from the site's sitemap exports" style="width:100%; box-sizing:border-box;"></textarea>
+              <label style="display:block; font-size:11px; color:var(--gray-600); margin:8px 0 4px;">Expected hosts (comma-separated, optional)</label>
+              <input id="crawlStatsExpectedHosts" type="text" placeholder="www.example.com, example.com" style="width:100%; box-sizing:border-box;">
+              <label style="display:block; font-size:11px; color:var(--gray-600); margin:8px 0 4px;">Review terms (comma- or line-separated, optional)</label>
+              <textarea id="crawlStatsReviewTerms" rows="2" placeholder="Off-topic terms for this site" style="width:100%; box-sizing:border-box;"></textarea>
+              <div class="field-hint" style="margin-top:7px;">The audit stays local. A 3xx is a redirect candidate, not a verified destination.</div>
+            </div>
           </div>
           <div class="btn-row">
-            <button class="btn btn-primary" id="scrapeUrls">Scrape all</button>
+            <button class="btn btn-primary" id="extractSelectedReports">Extract Selected</button>
           </div>
         </div>
       </div>
@@ -214,59 +293,101 @@
         <div class="option-header">
           <div class="option-icon"><svg viewBox="0 0 16 16"><path d="M1 3h14v10H1V3zm2 2v6h10V5H3zm2 2h2v2H5V7zm4 0h2v2H9V7z"/></svg></div>
           <div>
-            <div class="option-label">Grab index counts</div>
-            <div class="option-desc">Extract top-level index stats for all properties</div>
+            <div class="option-label">Grab overview stats</div>
+            <div class="option-desc">Extract top-level stats for all properties</div>
           </div>
           <div class="option-radio"><div class="option-radio-dot"></div></div>
         </div>
         <div class="option-body">
-          <div class="field">
-            <label>Property Selection</label>
-            <select id="propertyDropdownData" style="display:none; width: 100%; padding: 7px 10px; font-size: 12px; border: 1.5px solid var(--gray-200); border-radius: 9px; background: var(--lavender); color: var(--ink); margin-bottom: 8px;">
-              <option value="">All properties (or filter below)</option>
-            </select>
-            <input type="text" id="propertyFilterData" placeholder="Filter e.g. superbet or .br">
-            <div class="field-hint">Select a domain, specific property, or type a filter.</div>
+          <div class="field" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;">
+            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+              <input type="checkbox" id="taskGrabIndex" checked>
+              <span>Index counts (Indexed vs Not indexed)</span>
+            </label>
+            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+              <input type="checkbox" id="taskGrabCrawlPurpose" checked>
+              <span>Crawl Stats (Refresh vs Discovery)</span>
+            </label>
           </div>
           <div class="btn-row">
-            <button class="btn btn-primary" id="loadPropertiesForData">Scrape all properties</button>
+            <button class="btn btn-primary" id="loadPropertiesForData">Extract all properties</button>
           </div>
         </div>
       </div>
 
-      <div class="option" id="opt-sitemap">
+      <div class="option" id="opt-discovery">
         <div class="option-header">
-          <div class="option-icon"><svg viewBox="0 0 16 16"><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z"/></svg></div>
+          <div class="option-icon"><svg viewBox="0 0 16 16"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zM7 4h2v5H7V4zm1 8a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/></svg></div>
           <div>
-            <div class="option-label">XML Sitemap</div>
-            <div class="option-desc">Load parent URLs from a sitemap</div>
+            <div class="option-label">Discover Missing Properties</div>
+            <div class="option-desc">Find URL clusters that should be properties</div>
           </div>
           <div class="option-radio"><div class="option-radio-dot"></div></div>
         </div>
         <div class="option-body">
           <div class="field">
             <label>Sitemap URL</label>
-            <input type="text" id="sitemapUrlInput" value="https://www.casino.org/sitemap.xml">
+            <input type="text" id="discoverySitemapInput" placeholder="https://example.com/sitemap.xml">
           </div>
-          <button class="btn btn-primary btn-full" id="scrapeXmlSitemap">Load sitemap</button>
+          <div class="field" style="text-align:center; font-size:11px; color:var(--gray-500); margin:-4px 0 8px;">— OR —</div>
+          <div class="field">
+            <label>Paste URLs</label>
+            <textarea id="discoveryUrlsInput" rows="3" placeholder="https://example.com/blog/page1&#10;https://example.com/blog/page2"></textarea>
+          </div>
+          <div class="field">
+            <label>Cluster Threshold</label>
+            <input type="number" id="discoveryThreshold" value="5" min="2" style="width: 100%; padding: 7px 10px; font-size: 12px; border: 1.5px solid var(--gray-200); border-radius: 9px; background: #fff; color: var(--ink);">
+            <div class="field-hint">Recommend a property if a folder has this many URLs.</div>
+          </div>
+          <button class="btn btn-primary btn-full" id="findMissingProperties">Find Properties</button>
+          
+          <div id="discoveryResults" style="margin-top: 12px; display: none;">
+            <div style="font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--gray-500); margin-bottom: 8px;">Recommendations</div>
+            <div id="discoveryList" style="display:flex; flex-direction:column; gap:8px;"></div>
+          </div>
         </div>
       </div>
 
-      <div class="option" id="opt-paste">
+      <div class="option" id="opt-sitemaps">
         <div class="option-header">
-          <div class="option-icon"><svg viewBox="0 0 16 16"><path d="M4 1h8a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1zm1 3v1h6V4H5zm0 3v1h6V7H5zm0 3v1h4v-1H5z"/></svg></div>
+          <div class="option-icon"><svg viewBox="0 0 16 16"><path d="M14 4h-4V2a2 2 0 0 0-2-2H2a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM2 12V2h6v2H6a2 2 0 0 0-2 2v6H2zm6 4V6h8v10H8z"/></svg></div>
           <div>
-            <div class="option-label">Paste URLs</div>
-            <div class="option-desc">Manually enter a list of URLs</div>
+            <div class="option-label">Sitemaps Status</div>
+            <div class="option-desc">Extract sitemap status across properties</div>
+          </div>
+          <div class="option-radio"><div class="option-radio-dot"></div></div>
+        </div>
+        <div class="option-body">
+          <div class="btn-row">
+            <button class="btn btn-primary" id="loadSitemapsQueue">Extract Sitemaps</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="option" id="opt-removal">
+        <div class="option-header">
+          <div class="option-icon"><svg viewBox="0 0 16 16"><path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V6z"/><path fill-rule="evenodd" d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1v1zM4.118 4L4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4H4.118zM2.5 3V2h11v1h-11z"/></svg></div>
+          <div>
+            <div class="option-label">Bulk URL Removal</div>
+            <div class="option-desc">Temporarily remove URLs</div>
           </div>
           <div class="option-radio"><div class="option-radio-dot"></div></div>
         </div>
         <div class="option-body">
           <div class="field">
-            <label>URLs — one per line</label>
-            <textarea id="priorityUrlPaths" rows="4" placeholder="https://example.com/&#10;https://example.com/blog/"></textarea>
+            <label>Properties</label>
+            <button class="btn btn-ghost btn-full btn-sm" id="mapPropertiesRemoval">Auto-map from GSC account</button>
+            <div class="field-hint" id="mapStatusRemoval">No map loaded.</div>
           </div>
-          <button class="btn btn-primary btn-full" id="loadPastedUrlsButton">Load URLs</button>
+          <div class="field">
+            <label>Single property <span style="font-weight:400;text-transform:none;letter-spacing:0">(fallback)</span></label>
+            <input type="text" id="removalProperty" placeholder="sc-domain:example.com">
+          </div>
+          <div class="field">
+            <label>URLs to remove (Exact Match only)</label>
+            <textarea id="removalUrls" rows="4" placeholder="Paste URLs here, one per line."></textarea>
+          </div>
+          <button class="btn btn-primary btn-full" id="loadRemovalQueue">Load queue</button>
         </div>
       </div>
 
@@ -355,12 +476,17 @@
       <div class="progress-bar-track"><div class="progress-bar-fill" id="reportFill"></div></div>
     </div>
 
-    <div class="controls-row">
-      <button class="btn btn-primary" id="pauseScraping">⏸ Pause</button>
-      <button class="btn btn-outline" id="resumeScraping" style="display:none">▶ Resume</button>
+    <div class="controls-row" style="display: flex; gap: 8px;">
+      <button class="btn btn-outline" id="backToMain">← Back</button>
+      <button class="btn btn-primary" id="pauseScraping" style="flex: 1;">⏸ Pause</button>
+      <button class="btn btn-outline" id="resumeScraping" style="display:none; flex: 1;">▶ Resume</button>
       <button class="btn btn-ghost" id="exportScrapedDataCsv">↓ CSV</button>
     </div>
+    <div id="runStatus" class="field-hint" style="margin-top:10px; min-height:18px;" role="status" hidden></div>
+    <div id="portalUploadStatus" class="field-hint" style="margin-top:10px; min-height:18px;" hidden></div>
     <div class="footer-actions">
+      <button class="link-btn" id="portalConnectionFooter" type="button" data-open-portal-connection hidden>Manage Index Monitor</button>
+      <button class="link-btn" id="retryPortalUploads" hidden>Retry uploads</button>
       <button class="link-btn" id="exportInitialUrlsCsv">Export URL list</button>
       <button class="btn btn-danger btn-sm" id="clearAll">Reset</button>
     </div>

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GSC Buddy — Index Monitor connection</title>
+  <style>
+    body { max-width: 680px; margin: 40px auto; padding: 0 20px; font: 15px/1.45 system-ui, sans-serif; color: #1b1b1f; }
+    label:not(.property-setting) { display: block; margin-top: 16px; font-weight: 650; }
+    input:not([type="checkbox"]), select { box-sizing: border-box; width: 100%; margin-top: 5px; padding: 9px; font: inherit; }
+    button { margin: 20px 8px 0 0; padding: 9px 14px; font: inherit; cursor: pointer; }
+    #status { min-height: 24px; margin-top: 18px; padding: 10px; border-radius: 6px; background: #f5f5f7; white-space: pre-wrap; }
+    .hint { color: #5f6368; font-size: 13px; }
+    .property-group { margin: 16px 0; border: 1px solid #e4e4e7; border-radius: 8px; overflow: hidden; }
+    .property-group h3 { margin: 0; padding: 10px 12px; background: #f5f5f7; font-size: 15px; }
+    .property-group-note { margin: 0; padding: 8px 12px; border-bottom: 1px solid #e4e4e7; }
+    .property-setting { display:grid; grid-template-columns:20px minmax(0, 1fr); gap:10px; align-items:start; margin:0; padding:10px 12px; border-top:1px solid #e4e4e7; font-weight:400; cursor:pointer; }
+    .property-setting:first-of-type { border-top:0; }
+    .property-setting.recommended { background: #f1f8f3; }
+    .property-setting.path-scope { padding-left:36px; }
+    .property-setting input[type="checkbox"] { width:16px; height:16px; margin:3px 0 0; padding:0; }
+    .property-setting > span { min-width:0; }
+    .property-setting code { overflow-wrap:anywhere; font-weight:650; }
+    .badge { display: inline-block; margin: 0 0 0 6px; padding: 1px 6px; border-radius: 10px; background: #d9f2df; color: #14532d; font-size: 11px; font-weight: 650; }
+  </style>
+</head>
+<body>
+  <h1>Connect Index Monitor</h1>
+  <p><strong>Don&rsquo;t have Index Monitor?</strong> <a href="https://selfhostedseo.com/index-monitor/" target="_blank" rel="noopener noreferrer">Learn more and buy your own self-hosted instance.</a></p>
+  <p>GSC Buddy sends Page Indexing samples only to the HTTPS Portal origin you approve. Create a dedicated, revocable <code>index_monitoring</code> API token in Portal’s API Tokens page. Captures for a property not yet set up in Index Monitor are saved to its Discovery Inbox; connect that Google property later to start inspection. <a id="portalTokensLink" href="#" hidden>Open Portal API Tokens</a></p>
+  <label for="origin">Portal origin</label>
+  <input id="origin" type="url" inputmode="url" placeholder="https://portal.example.com" autocomplete="url">
+  <p class="hint">Use the origin only—no path, query string, username, or password.</p>
+  <label for="token">Index Monitor API token</label>
+  <input id="token" type="password" autocomplete="off" placeholder="Paste a dedicated token">
+  <label for="vaultPassphrase">Vault passphrase</label>
+  <input id="vaultPassphrase" type="password" autocomplete="new-password" placeholder="Create a local passphrase (12+ characters)">
+  <p class="hint">The token is encrypted before it is stored locally. The passphrase is never stored or sent to Portal. After Chrome restarts, unlock this connection before uploads can resume.</p>
+  <label for="queueMode">One-off audit priority</label>
+  <select id="queueMode"><option value="spare">Spare capacity (recommended)</option><option value="high">High one-off priority</option></select>
+  <button id="save" type="button">Allow, test and save</button>
+  <button id="unlock" type="button" hidden>Unlock saved connection</button>
+  <button id="disconnect" type="button">Disconnect</button>
+  <button id="deletePending" type="button">Delete pending uploads</button>
+  <p class="hint">Deleting pending uploads removes undelivered Page Indexing evidence from this browser. It does not delete any audits already received by Portal.</p>
+  <p id="status" role="status"></p>
+  <h2>Page Indexing uploads</h2>
+  <p class="hint">Enable one property per site. Choose the property you will connect in Index Monitor: prefer a Domain property; otherwise choose the root URL-prefix property. Child paths such as <code>/uk/</code> are narrower options and should be enabled only when you deliberately want a separate Discovery Inbox.</p>
+  <div id="propertySettings" class="hint">Open a Page Indexing report to add its Search Console property here.</div>
+  <script src="portal-discovery-audit.js"></script>
+  <script src="property-groups.js"></script>
+  <script src="portal-connection-page.js"></script>
+</body>
+</html>

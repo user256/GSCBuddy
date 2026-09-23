@@ -1,0 +1,13 @@
+# Files included in the Chrome Web Store upload. Keep this list intentionally
+# small: an upload must not accidentally include repository or editor files.
+manifest.json
+icon.png
+background.js
+crawl-stats-navigation.js
+crawl-stats-audit.js
+popup.html
+popup.js
+portal-discovery-audit.js
+property-groups.js
+portal-connection.html
+portal-connection-page.js

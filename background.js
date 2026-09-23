@@ -1,62 +1,238 @@
 // background.js
 
+// Crawl Stats navigation is derived from links actually rendered by Google;
+// never manufacture private numeric filter ids. Portal delivery is isolated
+// from the Search Console scraping logic. It owns
+// the bearer token and durable retry queue; page scripts never receive either.
+importScripts('crawl-stats-navigation.js', 'crawl-stats-audit.js', 'portal-discovery-audit.js');
+
+// Local storage is exposed to content scripts by default. Keep the durable
+// encrypted Portal record and audit queue restricted to extension contexts.
+// The temporary vault key is session-only, but make that boundary explicit too.
+async function restrictLocalStorageAccess() {
+  await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+  await chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+}
+
+async function initialisePortalRetry({ installed = false } = {}) {
+  try {
+    await restrictLocalStorageAccess();
+  } catch (error) {
+    console.warn('Could not restrict local storage access:', error);
+  }
+  if (installed) console.log("Extension installed");
+  chrome.alarms.create('portal-discovery-audit-retry', { periodInMinutes: 15 });
+  PortalDiscoveryAudit.flushPending({ automatic: true }).catch(error => console.warn('Portal retry setup failed:', error));
+}
+
 chrome.runtime.onInstalled.addListener(() => {
-  console.log("Extension installed");
+  initialisePortalRetry({ installed: true });
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  initialisePortalRetry().catch(error => console.warn('Portal retry startup failed:', error));
+});
+
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === 'portal-discovery-audit-retry') {
+    PortalDiscoveryAudit.flushPending({ automatic: true }).catch(error => console.warn('Portal retry failed:', error));
+  }
 });
 
 let stopScrapingFlag = false;
 
+// In-memory, so it dies with the service worker exactly when the run does.
+// Storage keys like totalUrls outlive a finished or killed run; the popup asks
+// this instead of inferring "running" from them.
+let activeRun = null;
+
+// Runs share one stop flag and one set of storage keys, so they must never
+// overlap. A new start waits for the previous run to exit (a stopped run leaves
+// within one longWait tick) and only then clears the flag; clearing it earlier
+// would revive a stopped run sleeping in a back-off.
+function trackRun(kind, start) {
+  const previous = activeRun?.promise || Promise.resolve();
+  const run = { kind, startedAt: Date.now() };
+  activeRun = run;
+  chrome.storage.local.set({ started: true });
+  run.promise = previous
+    .catch(() => {})
+    .then(() => {
+      stopScrapingFlag = false;
+      return start();
+    })
+    .finally(async () => {
+      if (activeRun !== run) return;
+      activeRun = null;
+      await chrome.storage.local.set({ started: false, runFinishedAt: Date.now() });
+    });
+  return run.promise;
+}
+
+// The popup records this acknowledgement before it can collect any Search
+// Console data. Check again here so a stale or externally-triggered message
+// cannot start a collection run without that choice.
+function withDataUseConsent(sendResponse, action) {
+  chrome.storage.local.get(['dataUseConsent'])
+    .then(({ dataUseConsent }) => {
+      if (dataUseConsent?.version !== 1 || !dataUseConsent.acknowledgedAt) {
+        sendResponse({ success: false, error: 'Acknowledge data use in GSC Buddy before starting a Search Console run.' });
+        return;
+      }
+      action();
+    })
+    .catch(error => sendResponse({ success: false, error: error.message }));
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.action === "startScraping") {
-    stopScrapingFlag = false;
-    console.log("Tab ID received:", message.tabId);
+    withDataUseConsent(sendResponse, () => {
+      console.log("Tab ID received:", message.tabId);
 
-    if (message.tabId) {
-      openNewTabAndNavigate(message.tabId, message.urls, message.initialCumulativeLength, message.delay, message.uId)
-        .then(() => sendResponse({ success: true }))
-        .catch(error => {
-          console.error('Error during navigation:', error);
-          sendResponse({ success: false, error: error.message });
-        });
-    } else {
-      console.error("Error: tabId is not provided.");
-      sendResponse({ success: false, error: "tabId is not provided" });
-    }
+      if (message.tabId) {
+        if (message.runMode === 'multi') {
+          trackRun('multi', () => runMultiQueue(message.tabId, message.urls, message.multiTasks, message.delay, message.uId, message.pagesFilter))
+            .catch(error => console.error('Error during multi navigation:', error));
+          sendResponse({ success: true });
+        } else {
+          trackRun('scrape', () => openNewTabAndNavigate(message.tabId, message.urls, message.initialCumulativeLength, message.delay, message.uId, message.pagesFilter))
+            .catch(error => console.error('Error during navigation:', error));
+          sendResponse({ success: true });
+        }
+      } else {
+        console.error("Error: tabId is not provided.");
+        sendResponse({ success: false, error: "tabId is not provided" });
+      }
+    });
   } else if (message.action === "startIndexing") {
-    stopScrapingFlag = false;
+    withDataUseConsent(sendResponse, () => {
 
-    if (message.tabId) {
-      runIndexingQueue(message.tabId, message.urls, message.property, message.delay, message.uId, message.properties)
-        .then(() => sendResponse({ success: true }))
-        .catch(error => {
-          console.error('Error during indexing run:', error);
-          sendResponse({ success: false, error: error.message });
-        });
-    } else {
-      sendResponse({ success: false, error: "tabId is not provided" });
-    }
+      if (message.tabId) {
+        trackRun('index', () => runIndexingQueue(message.tabId, message.urls, message.property, message.delay, message.uId, message.properties))
+            .catch(error => console.error('Error during indexing run:', error));
+          sendResponse({ success: true });
+      } else {
+        sendResponse({ success: false, error: "tabId is not provided" });
+      }
+    });
   } else if (message.action === "startGrabData") {
-    stopScrapingFlag = false;
+    withDataUseConsent(sendResponse, () => {
 
-    if (message.tabId) {
-      runGrabDataQueue(message.tabId, message.urls, message.delay, message.uId)
-        .then(() => sendResponse({ success: true }))
-        .catch(error => {
-          console.error('Error during grab data run:', error);
-          sendResponse({ success: false, error: error.message });
-        });
-    } else {
-      sendResponse({ success: false, error: "tabId is not provided" });
-    }
+      if (message.tabId) {
+        trackRun('grab-data', () => runGrabDataQueue(message.tabId, message.urls, message.delay, message.uId))
+            .catch(error => console.error('Error during grab data run:', error));
+          sendResponse({ success: true });
+      } else {
+        sendResponse({ success: false, error: "tabId is not provided" });
+      }
+    });
+  } else if (message.action === "startCrawlStats") {
+    withDataUseConsent(sendResponse, () => {
+
+      if (message.tabId) {
+        trackRun('crawl-stats', () => runCrawlStatsQueue(message.tabId, message.urls, message.delay, message.uId))
+            .catch(error => console.error('Error during crawl stats run:', error));
+          sendResponse({ success: true });
+      } else {
+        sendResponse({ success: false, error: "tabId is not provided" });
+      }
+    });
+  } else if (message.action === "startRemoval") {
+    withDataUseConsent(sendResponse, () => {
+      if (message.tabId) {
+        trackRun('removal', () => runRemovalQueue(message.tabId, message.urls, message.property, message.delay, message.uId, message.properties))
+            .catch(error => console.error('Error during removal run:', error));
+          sendResponse({ success: true });
+      } else {
+        sendResponse({ success: false, error: "tabId is not provided" });
+      }
+    });
+  } else if (message.action === "startSitemaps") {
+    withDataUseConsent(sendResponse, () => {
+      if (message.tabId) {
+        trackRun('sitemaps', () => runSitemapsQueue(message.tabId, message.urls, message.delay, message.uId))
+            .catch(error => console.error('Error during sitemaps run:', error));
+          sendResponse({ success: true });
+      } else {
+        sendResponse({ success: false, error: "tabId is not provided" });
+      }
+    });
+  } else if (message.action === 'getRunState') {
+    sendResponse({ success: true, running: Boolean(activeRun), kind: activeRun?.kind || null });
   } else if (message.action === "stopScraping") {
     stopScrapingFlag = true;
     sendResponse({ success: true });
+  } else if (message.action === 'flushPortalDiscoveryAudits') {
+    PortalDiscoveryAudit.flushPending()
+      .then(result => sendResponse({ success: true, result }))
+      .catch(error => sendResponse({ success: false, error: error.message }));
+  } else if (message.action === 'clearPortalDiscoveryAuditPending') {
+    PortalDiscoveryAudit.clearPending()
+      .then(result => sendResponse({ success: true, result }))
+      .catch(error => sendResponse({ success: false, error: error.message }));
+  } else if (message.action === 'getPortalDiscoveryAuditUploadSetting') {
+    PortalDiscoveryAudit.uploadSetting(String(message.resourceId || ''))
+      .then(result => sendResponse({ success: true, result }))
+      .catch(error => sendResponse({ success: false, error: error.message }));
+  } else if (message.action === 'setPortalDiscoveryAuditUploadEnabled') {
+    PortalDiscoveryAudit.setUploadEnabled(String(message.resourceId || ''), Boolean(message.enabled))
+      .then(result => sendResponse({ success: true, result }))
+      .catch(error => sendResponse({ success: false, error: error.message }));
   }
 
   return true;
 });
 
-async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delayValue, uId = '0') {
+function getExportDomainName(urls) {
+  if (!urls || urls.length === 0) return 'unknown';
+  let prop = urls[0];
+  let name = prop;
+  if (prop.startsWith('sc-domain:')) {
+    name = prop.substring(10);
+  } else if (prop.startsWith('http')) {
+    try { name = new URL(prop).hostname; } catch(e) {}
+  }
+  return name.replace(/[^a-z0-9]/gi, '_') + (urls.length > 1 ? '_and_others' : '');
+}
+
+async function runMultiQueue(tabId, urls, tasks, delayValue, uId, pagesFilter) {
+  let state = await chrome.storage.local.get(['currentTaskIndex']);
+  let currentTaskIndex = state.currentTaskIndex || 0;
+
+  while (currentTaskIndex < tasks.length) {
+    if (stopScrapingFlag) break;
+    
+    const task = tasks[currentTaskIndex];
+    if (task === 'scrape') {
+      await openNewTabAndNavigate(tabId, urls, 0, delayValue, uId, pagesFilter);
+    } else if (task === 'crawl-stats') {
+      await runCrawlStatsQueue(tabId, urls, delayValue, uId);
+    } else if (task === 'grab-index') {
+      await runGrabDataQueue(tabId, urls, delayValue, uId);
+    } else if (task === 'grab-crawl-purpose') {
+      await runGrabCrawlPurposeQueue(tabId, urls, delayValue, uId);
+    }
+
+    if (!stopScrapingFlag) {
+      currentTaskIndex++;
+      if (currentTaskIndex < tasks.length) {
+        // Each task owns a different row shape. Carrying Page Indexing objects
+        // into Crawl Stats arrays corrupts both progress and the final CSV.
+        await chrome.storage.local.set({
+          currentTaskIndex,
+          lastUrlIndex: 0,
+          scrapedData: [],
+          cumulativeUrlLength: 0,
+        });
+      } else {
+        await chrome.storage.local.set({ currentTaskIndex });
+        await chrome.storage.local.remove(['lastUrlIndex']);
+      }
+    }
+  }
+}
+
+async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delayValue, uId = '0', pagesFilter = 'all') {
   if (!urls || urls.length === 0) {
     console.error('No URLs provided to navigate.');
     return;
@@ -70,12 +246,20 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
   const totalUrls = urls.length;
   await chrome.storage.local.set({ totalUrls });
 
-  const gscResourceUrls = urls.map(url =>
-    `https://search.google.com/u/${uId}/search-console/index?resource_id=${encodeURIComponent(url)}`
-  );
+  const gscResourceUrls = urls.map(url => {
+    let base = `https://search.google.com/u/${uId}/search-console/index?resource_id=${encodeURIComponent(url)}`;
+    if (pagesFilter === 'submitted') {
+      base += '&pages=ALL_SUBMITTED_URLS&sitemap';
+    }
+    return base;
+  });
 
-  const lastState = await chrome.storage.local.get(['lastUrlIndex']);
+  const lastState = await chrome.storage.local.get(['lastUrlIndex', 'scrapedData', 'cumulativeUrlLength']);
   let urlCounter = lastState.lastUrlIndex || 0;
+  if (urlCounter > 0 && lastState.scrapedData) {
+    scrapedData = lastState.scrapedData;
+    cumulativeLength = lastState.cumulativeUrlLength || 0;
+  }
 
   for (let i = urlCounter; i < gscResourceUrls.length; i++) {
     if (stopScrapingFlag) break;
@@ -168,7 +352,7 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
           backoffAttempts++;
           const backoffTime = Math.min(30, Math.pow(2, backoffAttempts)) * 60 * 1000;
           console.warn(`429 detected (attempt ${backoffAttempts}). Backing off ${backoffTime / 60000} min...`);
-          await wait(backoffTime);
+          if (await longWait(backoffTime)) break;
           retry = true;
           continue;
         } else {
@@ -186,6 +370,13 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
           scrapedData.push(...data[0].result);
           cumulativeLength += data[0].result.length;
           await chrome.storage.local.set({ scrapedData, cumulativeUrlLength: cumulativeLength });
+          // The portal endpoint accepts one-time discovery observations, not
+          // recurring monitored URLs. Delivery failures remain in the local
+          // retry queue and never prevent the existing CSV/JSON export.
+          await PortalDiscoveryAudit.enqueuePageIndexingRows(
+            new URL(gscUrl).searchParams.get('resource_id') || '',
+            data[0].result
+          );
         }
       }
     }
@@ -195,7 +386,7 @@ async function openNewTabAndNavigate(tabId, urls, initialCumulativeLength, delay
 
   if (!stopScrapingFlag) {
     saveResultsToFile(results);
-    exportScrapedDataToCsv(scrapedData, 'scraped_data.csv');
+    exportScrapedDataToCsv(scrapedData, `page-index-report-${getExportDomainName(urls)}-${todayKey()}.csv`);
     await chrome.storage.local.remove(['lastUrlIndex']);
   }
 }
@@ -340,13 +531,13 @@ async function runIndexingQueue(tabId, urls, property, delayValue, uId = '0', pr
     results.push({ url: u, property: '', status: 'pending', detail: 'daily quota reached — resubmit after reset' });
   }
   await saveIndexingProgress(results, successCount, queue.length - 1);
-  await chrome.storage.local.set({
+await chrome.storage.local.set({
     indexRunSummary: { submitted: successCount, pending: outstanding.length, date: todayKey() }
   });
 
   console.info(`Run finished: ${successCount} submitted, ${outstanding.length} pending.`);
   if (!stopScrapingFlag) {
-    exportScrapedDataToCsv(results, `indexing_requests-${todayKey()}.csv`);
+    exportScrapedDataToCsv(results, `indexing_requests-${getExportDomainName(urls)}-${todayKey()}.csv`);
     await chrome.storage.local.remove(['lastUrlIndex']);
   }
 }
@@ -807,7 +998,7 @@ async function runGrabDataQueue(tabId, urls, delayValue, uId = '0') {
           backoffAttempts++;
           const backoffTime = Math.min(30, Math.pow(2, backoffAttempts)) * 60 * 1000;
           console.warn(`429 detected. Backing off ${backoffTime / 60000} min...`);
-          await wait(backoffTime);
+          await longWait(backoffTime);
           await chrome.tabs.update(tabId, { url: page.url });
           await waitForTabLoad(tabId);
           await wait(delayValue);
@@ -875,7 +1066,504 @@ async function runGrabDataQueue(tabId, urls, delayValue, uId = '0') {
   }
 
   if (!stopScrapingFlag) {
-    exportScrapedDataToCsv(scrapedData, `grabbed_index_counts-${todayKey()}.csv`);
+    exportScrapedDataToCsv(scrapedData, `grabbed_index_counts-${getExportDomainName(urls)}-${todayKey()}.csv`);
     await chrome.storage.local.remove(['lastUrlIndex']);
   }
+}
+
+async function runCrawlStatsQueue(tabId, urls, delayValue, uId = '0') {
+  if (!urls || urls.length === 0) {
+    console.error('No URLs provided.');
+    return;
+  }
+
+  const crawlProperties = urls.filter(CrawlStatsNavigation.isSupportedProperty);
+  const unsupported = urls.filter(property => !CrawlStatsNavigation.isSupportedProperty(property));
+  if (crawlProperties.length === 0) {
+    await chrome.storage.local.set({
+      extensionRunStatus: `Crawl Stats skipped ${unsupported.length} non-root URL-prefix propert${unsupported.length === 1 ? 'y' : 'ies'}; Google only supports root-level or Domain properties.`,
+    });
+    return;
+  }
+
+  const totalUrls = crawlProperties.length;
+  await chrome.storage.local.set({ totalUrls, crawledUrls: 0 });
+
+  const lastState = await chrome.storage.local.get(['lastUrlIndex', 'scrapedData', 'cumulativeUrlLength', 'crawlStatsAuditSettings']);
+  let urlCounter = lastState.lastUrlIndex || 0;
+  // Old multi-task runs shared this key with Page Indexing objects. Retain only
+  // the four-cell Crawl Stats rows when resuming one of those stores.
+  let allStatsData = Array.isArray(lastState.scrapedData)
+    ? lastState.scrapedData.filter(row => Array.isArray(row) && row.length >= 4)
+    : [];
+  let cumulativeLength = allStatsData.length;
+  let emptyDrilldowns = 0;
+  let rejectedDrilldowns = 0;
+  let propertiesWithoutLinks = 0;
+
+  for (let i = urlCounter; i < crawlProperties.length; i++) {
+    if (stopScrapingFlag) break;
+
+    const property = crawlProperties[i];
+    const overviewUrl = `https://search.google.com/u/${uId}/search-console/settings/crawl-stats?resource_id=${encodeURIComponent(property)}`;
+    await chrome.storage.local.set({
+      currentProperty: property,
+      currentPropertyIndex: i + 1,
+      currentPropertyReports: 0,
+      currentReportIndex: 0
+    });
+
+    await chrome.tabs.update(tabId, { url: overviewUrl });
+    await waitForTabLoad(tabId);
+    await wait(delayValue);
+    while (await checkPauseState()) await wait(1000);
+
+    // Discover only the categories Search Console exposes for this property.
+    // The private numeric ids are neither stable nor consistent with the old
+    // extension map (for example response=5 currently renders as DNS error).
+    const candidatesRes = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => Array.from(document.querySelectorAll('a[href*="/settings/crawl-stats/drilldown"]')).map(anchor => {
+        const row = anchor.closest('tr, [role="row"]');
+        const labelNode = row?.querySelector('[data-string-value], td, [role="cell"]') || anchor;
+        return {
+          href: anchor.href || anchor.getAttribute('href') || '',
+          label: (labelNode.textContent || anchor.textContent || '').trim(),
+        };
+      }),
+    });
+    const drilldowns = CrawlStatsNavigation.discoveredDrilldowns(
+      candidatesRes?.[0]?.result || [], property, uId
+    );
+    await chrome.storage.local.set({ currentPropertyReports: drilldowns.length });
+
+    if (drilldowns.length === 0) {
+      propertiesWithoutLinks++;
+      await chrome.storage.local.set({ crawledUrls: i + 1, lastUrlIndex: i });
+      continue;
+    }
+
+    for (let j = 0; j < drilldowns.length; j++) {
+      if (stopScrapingFlag) break;
+
+      await chrome.storage.local.set({ currentReportIndex: j + 1 });
+      const drill = drilldowns[j];
+
+      let backoffAttempts = 0;
+      let retry = true;
+
+      while (retry) {
+        retry = false;
+        await chrome.tabs.update(tabId, { url: drill.url });
+        await waitForTabLoad(tabId);
+        await wait(delayValue);
+
+        while (await checkPauseState()) await wait(1000);
+
+        const errorState = await chrome.scripting.executeScript({
+          target: { tabId },
+          func: () => {
+            const bodyText = document.body.innerText || '';
+            const titleText = document.title || '';
+            const errorText = document.querySelector('main#af-error-container')?.innerText || '';
+            return {
+              rateLimited: bodyText.includes('Too Many Requests') || titleText.includes('429'),
+              fatal: Boolean(errorText) && !bodyText.includes('Too Many Requests') && !titleText.includes('429'),
+              message: errorText.slice(0, 240),
+            };
+          }
+        });
+
+        if (errorState?.[0]?.result?.rateLimited) {
+          backoffAttempts++;
+          const backoffTime = Math.min(30, Math.pow(2, backoffAttempts)) * 60 * 1000;
+          if (await longWait(backoffTime)) break;
+          retry = true;
+          continue;
+        }
+        if (errorState?.[0]?.result?.fatal) {
+          rejectedDrilldowns++;
+          continue;
+        }
+
+        const dataRes = await chrome.scripting.executeScript({
+          target: { tabId },
+          func: () => {
+            const pageText = document.body.innerText || '';
+            if (pageText.includes('We did not find any data')) return [];
+            const rows = document.querySelectorAll('tr[data-rowid]');
+            const data = [];
+            rows.forEach(row => {
+              const urlCell = row.querySelector('.OOHai') || row.querySelector('td:first-child');
+              const dateCell = row.querySelector('td[data-numeric-value]') || row.querySelector('td:nth-child(2)');
+              if (urlCell) {
+                let url = urlCell.textContent.trim();
+                let date = dateCell ? dateCell.textContent.trim() : '';
+                data.push({ url, date });
+              }
+            });
+            return data;
+          }
+        });
+
+        const extracted = dataRes?.[0]?.result || [];
+        if (extracted.length === 0) emptyDrilldowns++;
+        extracted.forEach(item => {
+          allStatsData.push([property, drill.label, item.url, item.date]);
+        });
+        cumulativeLength += extracted.length;
+        await chrome.storage.local.set({ scrapedData: allStatsData, cumulativeUrlLength: cumulativeLength });
+      }
+    }
+    await chrome.storage.local.set({ crawledUrls: i + 1, lastUrlIndex: i });
+    // Leave the operator on a valid report, even if the last discovered link
+    // became stale between overview discovery and navigation.
+    if (!stopScrapingFlag) {
+      await chrome.tabs.update(tabId, { url: overviewUrl });
+      await waitForTabLoad(tabId);
+    }
+  }
+
+  let auditSummary = null;
+  if (!stopScrapingFlag && allStatsData.length > 0) {
+    const csvContent = "Property,Drilldown,URL,Date\n" + allStatsData.map(e => `"${e[0]}","${e[1]}","${e[2].replace(/"/g, '""')}","${e[3].replace(/"/g, '""')}"`).join("\n");
+    const dt = new Date().toISOString().replace(/[:.-]/g, '');
+    chrome.downloads.download({
+      url: 'data:text/csv;charset=utf-8,' + encodeURIComponent(csvContent),
+      filename: `crawl-stats-${getExportDomainName(crawlProperties)}-${dt}.csv`
+    });
+    const auditSettings = lastState.crawlStatsAuditSettings || {};
+    if (auditSettings.enabled) {
+      const audit = CrawlStatsAudit.auditRows({
+        rows: allStatsData,
+        sitemapUrls: auditSettings.sitemapUrls || [],
+        expectedHosts: auditSettings.expectedHosts || [],
+        reviewTerms: auditSettings.reviewTerms || [],
+      });
+      auditSummary = audit.summary;
+      chrome.downloads.download({
+        url: 'data:text/csv;charset=utf-8,' + encodeURIComponent(CrawlStatsAudit.toCsv(audit)),
+        filename: `crawl-stats-audit-${getExportDomainName(crawlProperties)}-${dt}.csv`
+      });
+    }
+    await chrome.storage.local.remove(['lastUrlIndex']);
+  }
+
+  if (!stopScrapingFlag) {
+    const notes = [];
+    if (unsupported.length) notes.push(`${unsupported.length} unsupported non-root properties skipped`);
+    if (propertiesWithoutLinks) notes.push(`${propertiesWithoutLinks} properties exposed no drill-down links`);
+    if (emptyDrilldowns) notes.push(`${emptyDrilldowns} empty drill-downs skipped`);
+    if (rejectedDrilldowns) notes.push(`${rejectedDrilldowns} stale drill-downs rejected by Google`);
+    if (auditSummary) {
+      notes.push(`${auditSummary.actionablePageLeads} page audit leads`);
+      if (auditSummary.redirectCandidates) notes.push(`${auditSummary.redirectCandidates} redirect candidates`);
+    }
+    await chrome.storage.local.set({
+      extensionRunStatus: `Crawl Stats finished with ${allStatsData.length} sample rows${notes.length ? `; ${notes.join('; ')}` : ''}.`,
+      crawlStatsAuditSummary: auditSummary,
+    });
+  }
+}
+
+async function runGrabCrawlPurposeQueue(tabId, urls, delayValue, uId = '0') {
+  if (!urls || urls.length === 0) {
+    console.error('No properties provided to grab crawl stats purpose.');
+    return;
+  }
+
+  let scrapedData = [];
+  const totalUrls = urls.length;
+  await chrome.storage.local.set({ totalUrls, cumulativeUrlLength: 0, crawledUrls: 0 });
+
+  let cumulativeLength = 0;
+  const lastState = await chrome.storage.local.get(['lastUrlIndex', 'scrapedData', 'cumulativeUrlLength']);
+  let urlCounter = lastState.lastUrlIndex || 0;
+  if (urlCounter > 0 && lastState.scrapedData) {
+    scrapedData = lastState.scrapedData;
+    cumulativeLength = lastState.cumulativeUrlLength || 0;
+  }
+
+  for (let i = urlCounter; i < urls.length; i++) {
+    if (stopScrapingFlag) break;
+
+    const property = urls[i];
+    await chrome.storage.local.set({
+      currentProperty: property,
+      currentPropertyIndex: i + 1,
+      currentPropertyReports: 1,
+      currentReportIndex: 1,
+    });
+
+    const pageUrl = `https://search.google.com/u/${uId}/search-console/settings/crawl-stats?resource_id=${encodeURIComponent(property)}`;
+    
+    await chrome.tabs.update(tabId, { url: pageUrl });
+    await waitForTabLoad(tabId);
+    await wait(delayValue);
+
+    while (await checkPauseState()) await wait(1000);
+
+    let backoffAttempts = 0;
+    let retry = true;
+    while (retry) {
+      retry = false;
+      
+      const is429 = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          const bodyText = document.body.innerText || '';
+          const titleText = document.title || '';
+          return (
+            bodyText.includes("Too Many Requests") ||
+            titleText.includes("429") ||
+            document.querySelector("main#af-error-container") !== null
+          );
+        }
+      });
+
+      if (is429?.[0]?.result) {
+        backoffAttempts++;
+        const backoffTime = Math.min(30, Math.pow(2, backoffAttempts)) * 60 * 1000;
+        console.warn(`429 detected. Backing off ${backoffTime / 60000} min...`);
+        await longWait(backoffTime);
+        await chrome.tabs.update(tabId, { url: pageUrl });
+        await waitForTabLoad(tabId);
+        await wait(delayValue);
+        retry = true;
+        continue;
+      }
+
+      const dataRes = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          let refreshRequests = "0", refreshPct = "0%";
+          let discoveryRequests = "0", discoveryPct = "0%";
+          
+          document.querySelectorAll('table').forEach(table => {
+            const rows = table.querySelectorAll('tbody tr');
+            let isPurposeTable = false;
+            rows.forEach(row => {
+              const text = row.textContent;
+              if (text.includes('Refresh') || text.includes('Discovery')) {
+                 isPurposeTable = true;
+              }
+            });
+            
+            if (isPurposeTable) {
+              rows.forEach(row => {
+                const cells = row.querySelectorAll('td');
+                if (cells.length >= 2) {
+                  const name = cells[0].textContent.trim();
+                  const reqs = cells[1].textContent.trim();
+                  const pct = cells.length >= 3 ? cells[2].textContent.trim() : "";
+                  if (name === 'Refresh') { refreshRequests = reqs; refreshPct = pct; }
+                  if (name === 'Discovery') { discoveryRequests = reqs; discoveryPct = pct; }
+                }
+              });
+            }
+          });
+          
+          return { refreshRequests, refreshPct, discoveryRequests, discoveryPct };
+        }
+      });
+
+      if (dataRes?.[0]?.result) {
+        const res = dataRes[0].result;
+        scrapedData.push({
+          Property: property,
+          "Refresh Requests": res.refreshRequests,
+          "Refresh %": res.refreshPct,
+          "Discovery Requests": res.discoveryRequests,
+          "Discovery %": res.discoveryPct
+        });
+        cumulativeLength += 1;
+      }
+    }
+
+    await chrome.storage.local.set({ crawledUrls: i + 1, lastUrlIndex: i, scrapedData, cumulativeUrlLength: cumulativeLength });
+  }
+
+  if (!stopScrapingFlag) {
+    exportScrapedDataToCsv(scrapedData, `crawl_stats_purpose-${getExportDomainName(urls)}-${todayKey()}.csv`);
+    await chrome.storage.local.remove(['lastUrlIndex']);
+  }
+}
+
+// ── Sitemaps Queue ───────────────────────────────────────────────────────────
+
+async function runSitemapsQueue(tabId, urls, delayValue, uId = '0') {
+  if (!urls || urls.length === 0) return;
+  
+  let scrapedData = [];
+  await chrome.storage.local.set({ totalUrls: urls.length, crawledUrls: 0 });
+
+  const lastState = await chrome.storage.local.get(['lastUrlIndex', 'scrapedData']);
+  let urlCounter = lastState.lastUrlIndex || 0;
+  if (urlCounter > 0 && lastState.scrapedData) scrapedData = lastState.scrapedData;
+
+  for (let i = urlCounter; i < urls.length; i++) {
+    if (stopScrapingFlag) break;
+    const property = urls[i];
+    await chrome.storage.local.set({ currentProperty: property, currentPropertyIndex: i + 1, currentPropertyReports: 1, currentReportIndex: 1 });
+    
+    await chrome.tabs.update(tabId, { url: `https://search.google.com/u/${uId}/search-console/sitemaps?resource_id=${encodeURIComponent(property)}` });
+    await waitForTabLoad(tabId);
+    await wait(delayValue);
+    
+    while (await checkPauseState()) await wait(1000);
+    
+    let retry = true; let backoffAttempts = 0;
+    while (retry) {
+      retry = false;
+      const is429 = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => document.body.innerText.includes("Too Many Requests") || document.title.includes("429")
+      });
+      if (is429?.[0]?.result) {
+        backoffAttempts++;
+        await longWait(Math.min(30, Math.pow(2, backoffAttempts)) * 60 * 1000);
+        await chrome.tabs.reload(tabId);
+        await waitForTabLoad(tabId);
+        await wait(delayValue);
+        retry = true;
+        continue;
+      }
+      
+      const dataRes = await chrome.scripting.executeScript({ target: { tabId }, func: extractSitemapsFromPage });
+      const sitemaps = dataRes?.[0]?.result || [];
+      if (sitemaps.length === 0) {
+        scrapedData.push({ Property: property, Sitemap: 'None', Status: 'No sitemaps found', 'Discovered URLs': '0' });
+      } else {
+        sitemaps.forEach(sm => scrapedData.push({ Property: property, ...sm }));
+      }
+    }
+    
+    await chrome.storage.local.set({ crawledUrls: i + 1, lastUrlIndex: i + 1, scrapedData, results: scrapedData });
+  }
+  
+  if (stopScrapingFlag) return;
+  chrome.runtime.sendMessage({ action: 'scrapingComplete' }).catch(() => {}); // popup may be closed
+  await chrome.storage.local.set({ started: false, isPaused: false });
+}
+
+function extractSitemapsFromPage() {
+  const results = [];
+  const rows = document.querySelectorAll('div[role="row"]');
+  rows.forEach(row => {
+    const cells = row.querySelectorAll('div[role="cell"]');
+    if (cells.length >= 5) {
+      const sitemapUrl = cells[0].innerText.trim();
+      const type = cells[1].innerText.trim();
+      const submitted = cells[2].innerText.trim();
+      const lastRead = cells[3].innerText.trim();
+      const status = cells[4].innerText.trim();
+      const discovered = cells.length > 5 ? cells[5].innerText.trim() : '';
+      if (sitemapUrl && sitemapUrl !== 'Sitemap') { // Skip header
+        results.push({
+          Sitemap: sitemapUrl,
+          Type: type,
+          Submitted: submitted,
+          'Last Read': lastRead,
+          Status: status,
+          'Discovered URLs': discovered
+        });
+      }
+    }
+  });
+  return results;
+}
+
+// ── Removals Queue ───────────────────────────────────────────────────────────
+
+async function runRemovalQueue(tabId, urls, property, delayValue, uId = '0', properties = null) {
+  const allProps = (properties && properties.length) ? properties : (property ? [property] : []);
+  if (!urls || urls.length === 0 || allProps.length === 0) return;
+  
+  const queue = [...new Set(urls)];
+  const results = [];
+  await chrome.storage.local.set({ totalUrls: queue.length, crawledUrls: 0 });
+
+  let propIdx = 0;
+  let activeProp = allProps[propIdx];
+
+  outer:
+  for (let i = 0; i < queue.length; i++) {
+    if (stopScrapingFlag) break;
+    const urlToSubmit = queue[i];
+    
+    let success = false;
+    while (!success && propIdx < allProps.length) {
+      if (stopScrapingFlag) break outer;
+      
+      await chrome.storage.local.set({ currentProperty: activeProp, currentPropertyIndex: propIdx + 1, currentPropertyReports: queue.length, currentReportIndex: i + 1 });
+      await chrome.tabs.update(tabId, { url: `https://search.google.com/u/${uId}/search-console/removals?resource_id=${encodeURIComponent(activeProp)}` });
+      await waitForTabLoad(tabId);
+      await wait(delayValue);
+      
+      while (await checkPauseState()) await wait(1000);
+      
+      await chrome.scripting.executeScript({ target: { tabId }, func: clickNewRemovalRequest });
+      await wait(1500);
+      await chrome.scripting.executeScript({ target: { tabId }, func: submitRemovalUrl, args: [urlToSubmit] });
+      await wait(1500);
+      
+      const r = await chrome.scripting.executeScript({ target: { tabId }, func: checkRemovalOutcome });
+      const outcome = r?.[0]?.result || 'Failed';
+      
+      if (outcome.includes('Quota')) {
+        propIdx++;
+        if (propIdx >= allProps.length) {
+          results.push({ URL: urlToSubmit, Property: activeProp, Status: 'Failed: All properties at quota' });
+          break;
+        }
+        activeProp = allProps[propIdx];
+      } else {
+        success = true;
+        results.push({ URL: urlToSubmit, Property: activeProp, Status: outcome });
+      }
+    }
+    
+    await chrome.storage.local.set({ crawledUrls: i + 1, results });
+  }
+  
+  if (stopScrapingFlag) return;
+  chrome.runtime.sendMessage({ action: 'scrapingComplete' }).catch(() => {}); // popup may be closed
+  await chrome.storage.local.set({ started: false, isPaused: false });
+}
+
+function clickNewRemovalRequest() {
+  const btns = Array.from(document.querySelectorAll('div[role="button"]'));
+  const newReqBtn = btns.find(b => b.innerText.includes('NEW REQUEST') || b.innerText.includes('New Request') || b.innerText.includes('New request'));
+  if (newReqBtn) newReqBtn.click();
+}
+
+function submitRemovalUrl(url) {
+  const inputs = Array.from(document.querySelectorAll('input[type="text"]'));
+  // Usually the first visible input is the URL field
+  const input = inputs.find(i => i.offsetParent !== null);
+  if (input) {
+    input.value = url;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  
+  // Click Next
+  setTimeout(() => {
+    const btns = Array.from(document.querySelectorAll('div[role="button"]'));
+    const nextBtn = btns.find(b => (b.innerText === 'Next' || b.innerText === 'NEXT') && b.offsetParent !== null);
+    if (nextBtn) nextBtn.click();
+    
+    // Click Submit
+    setTimeout(() => {
+      const submitBtn = Array.from(document.querySelectorAll('div[role="button"]')).find(b => (b.innerText === 'Submit Request' || b.innerText === 'SUBMIT REQUEST' || b.innerText === 'Submit request') && b.offsetParent !== null);
+      if (submitBtn) submitBtn.click();
+    }, 1000);
+  }, 500);
+}
+
+function checkRemovalOutcome() {
+  const toasts = Array.from(document.querySelectorAll('.O1u2P')); // standard google toast class
+  if (toasts.length > 0) return toasts[toasts.length - 1].innerText;
+  const dialogs = document.body.innerText;
+  if (dialogs.includes('Quota') || dialogs.includes('quota')) return 'Quota exceeded';
+  return 'Submitted';
 }

@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "GSC Buddy",
+  "description": "A powerful toolkit for Google Search Console to extract indexing reports, grab stats, and request bulk indexing.",
+  "version": "1.1.1",
+  "minimum_chrome_version": "102",
+  "icons": {
+    "16": "icon.png",
+    "48": "icon.png",
+    "128": "icon.png"
+  },
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "storage",
+    "downloads",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://search.google.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": "icon.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "options_ui": {
+    "page": "portal-connection.html",
+    "open_in_tab": true
+  }
+}
