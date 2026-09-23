@@ -238,3 +238,78 @@ and ensure an unsupported Google report URL can never stall the overall run.
   property overview.
 - Multi-task storage is reset between Page Indexing and Crawl Stats so their
   incompatible row shapes cannot corrupt progress or the generated CSV.
+
+---
+
+## Ticket 9: Serialise the Portal upload queue so batches cannot be lost
+
+**Status:** Planned — found in review 2026-09-23; confirmed by reading, not yet
+reproduced.
+
+**Problem:** `flushPending()` (`portal-discovery-audit.js:436`) reads the
+pending queue once, holds its own copy across each network `await`, and after
+every delivered batch writes that whole copy back to `chrome.storage.local`.
+`enqueuePageIndexingRows()` (`:388`) does its own read-modify-write of the
+same key. Several writers can overlap:
+
+- the 15-minute `portal-discovery-audit-retry` alarm;
+- the popup **Retry uploads** button;
+- `enqueuePageIndexingRows()` during a scrape, which then calls `flushPending()`;
+- the options page, which loads its **own** copy of this module
+  (`portal-connection.html:50`) and flushes on save and unlock (`:163`, `:295`).
+
+**Failure scenario:** the alarm flush is awaiting a slow POST. The scrape
+enqueues batch B and writes the queue. The alarm flush's POST returns, and it
+writes its stale copy, which has no B. B is never uploaded and nothing
+reports it. (Two writers POSTing the *same* batch are harmless because of the
+idempotency key. Losing a batch is not.)
+
+**Acceptance criteria:**
+
+- Every read-modify-write of the pending queue (enqueue, flush, clear,
+  legacy-bind) runs under one lock shared by the service worker and the options
+  page. `navigator.locks` is shared across same-origin extension contexts.
+  The alternative is routing the options page's flushes through the service
+  worker by message.
+- After each acknowledgement, flush removes the delivered batch by
+  `idempotencyKey` from a **fresh** read, rather than writing its held copy.
+- A test that interleaves an enqueue with an in-flight flush (fake `fetch`
+  held open) fails against the current code and passes after the change.
+- Existing retry, back-off, 401-pause and 100-row/48 KiB chunking behaviour is
+  unchanged.
+
+---
+
+## Ticket 10: Legacy plaintext-token connection shown as unlocked in the popup
+
+**Status:** Planned — found in review 2026-09-23; confirmed by reading.
+
+**Problem:** the popup's `isPortalSessionUnlocked()` (`popup.js:5`) returns
+`true` for any verified profile without a `vault`, which is the pre-vault
+`{ token }` shape. The service worker treats that same profile as locked:
+`getConnection()` (`portal-discovery-audit.js:136`) returns `null` unless the
+record is vaulted (version 2).
+
+**Failure scenario:** a user who connected before the vault (Ticket 8) opens
+the popup and sees the upload toggle and **Retry uploads** as if connected.
+Flipping the toggle sends `setPortalDiscoveryAuditUploadEnabled`, and
+`setUploadEnabled()` throws "Connect Index Monitor before changing upload
+settings." The handler at `popup.js:341` has a `finally` but no `catch`, so
+the rejection goes unhandled and the checkbox keeps the flipped state even
+though nothing changed. Uploads stay paused, and the plaintext token remains
+in `chrome.storage.local` until the user saves the connection again.
+
+**Acceptance criteria:**
+
+- The popup and the service worker share one definition of "unlocked". A
+  legacy profile shows as **needs re-saving**, not connected, and hides the
+  toggle and Retry.
+- A legacy plaintext token is deleted from storage at first startup after
+  upgrade (or on first popup open). The origin and settings are kept, and the
+  user is prompted to re-enter the token into the vault. Pending batches are
+  kept.
+- The toggle's `onchange` catches failures, shows the error, and puts the
+  checkbox back to its stored state.
+- A test with a legacy-shaped record: the popup reports it as locked or
+  needing re-saving; after the migration no `token` field remains in storage;
+  a failed toggle call leaves the checkbox unchanged.
