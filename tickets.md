@@ -282,7 +282,11 @@ idempotency key. Losing a batch is not.)
 
 ## Ticket 10: Legacy plaintext-token connection shown as unlocked in the popup
 
-**Status:** Planned — found in review 2026-09-23; confirmed by reading.
+**Status:** Implemented — needs manual Chrome verification (upgrade from a
+real pre-vault profile, popup rendering, toggle failure in the live popup).
+Covered by node tests with a fake `chrome` (`test/portal-legacy-connection.test.cjs`);
+the popup's state-to-view mapping and toggle failure handling live in
+`portal-popup-state.js` and are tested there, not through popup.js/DOM.
 
 **Problem:** the popup's `isPortalSessionUnlocked()` (`popup.js:5`) returns
 `true` for any verified profile without a `vault`, which is the pre-vault

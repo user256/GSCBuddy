@@ -36,7 +36,9 @@ const PortalDiscoveryAudit = (() => {
       const queueMode = value.queueMode === 'high' ? 'high' : 'spare';
       const verifiedAt = typeof value.verifiedAt === 'string' ? value.verifiedAt : '';
       const vaulted = value.version === 2 && value.vault && typeof value.vault === 'object';
-      const legacy = typeof value.token === 'string' && value.token.trim() !== '';
+      // A pre-vault record whose plaintext token was removed at start-up stays
+      // recognisable, so its origin, queue and choices are not orphaned.
+      const legacy = (typeof value.token === 'string' && value.token.trim() !== '') || value.legacyTokenRemoved === true;
       if (!vaulted && !legacy) return null;
       return { origin, queueMode, verified: verifiedAt !== '', verifiedAt, vaulted, legacy };
     } catch (_) {
@@ -48,10 +50,27 @@ const PortalDiscoveryAudit = (() => {
     const stored = await chrome.storage.local.get([CONNECTION_KEY]);
     const metadata = connectionMetadata(stored[CONNECTION_KEY]);
     if (!metadata) return null;
-    if (!metadata.vaulted) return { ...metadata, locked: true };
+    // `state` is the single definition of "unlocked" shared with the popup
+    // (via the background message), so the two can never disagree.
+    if (!metadata.vaulted || !metadata.verified) return { ...metadata, locked: true, state: 'needs_resave' };
     const session = await chrome.storage.session.get([VAULT_SESSION_KEY]);
     const key = session[VAULT_SESSION_KEY];
-    return { ...metadata, locked: !key || key.origin !== metadata.origin || !key.jwk };
+    const locked = !key || key.origin !== metadata.origin || !key.jwk;
+    return { ...metadata, locked, state: locked ? 'locked' : 'unlocked' };
+  }
+
+  // Pre-vault records held the bearer token in plaintext and are never used.
+  // Delete that token at start-up; keep the origin and settings (and the
+  // separately stored queue and choices) so the connection page can ask for
+  // a token into the vault.
+  async function removeLegacyToken() {
+    const stored = await chrome.storage.local.get([CONNECTION_KEY]);
+    const value = stored[CONNECTION_KEY];
+    if (!value || typeof value !== 'object' || !Object.prototype.hasOwnProperty.call(value, 'token')) return false;
+    const { token: _removed, ...rest } = value;
+    const vaulted = rest.version === 2 && rest.vault && typeof rest.vault === 'object';
+    await chrome.storage.local.set({ [CONNECTION_KEY]: vaulted ? rest : { ...rest, legacyTokenRemoved: true } });
+    return true;
   }
 
   async function importSessionKey(origin) {
@@ -442,9 +461,11 @@ const PortalDiscoveryAudit = (() => {
     }
     if (!connection) {
       const metadata = await getConnectionMetadata();
-      const message = metadata
-        ? 'Unlock the saved Index Monitor connection to upload queued audits.'
-        : 'Connect Index Monitor to upload queued audits.';
+      const message = !metadata
+        ? 'Connect Index Monitor to upload queued audits.'
+        : metadata.state === 'needs_resave'
+          ? 'Save the Index Monitor connection again with a token and vault passphrase to upload queued audits.'
+          : 'Unlock the saved Index Monitor connection to upload queued audits.';
       await writeStatus({ pending: pending.length, state: metadata ? 'locked' : 'disconnected', message });
       return { delivered: 0, pending: pending.length };
     }
@@ -493,5 +514,8 @@ const PortalDiscoveryAudit = (() => {
     return { delivered, pending: retained };
   }
 
-  return { clearConnection, clearPending, enqueuePageIndexingRows, flushPending, getConnection, getConnectionMetadata, listUploadProperties, saveConnection, setUploadEnabled, testConnection, unlockConnection, uploadSetting };
+  return { clearConnection, clearPending, enqueuePageIndexingRows, flushPending, getConnection, getConnectionMetadata, listUploadProperties, removeLegacyToken, saveConnection, setUploadEnabled, testConnection, unlockConnection, uploadSetting };
 })();
+
+// Node test harness only; the service worker and options page use the global.
+if (typeof module === 'object' && module.exports) module.exports = PortalDiscoveryAudit;

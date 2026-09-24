@@ -21,6 +21,12 @@ async function initialisePortalRetry({ installed = false } = {}) {
     console.warn('Could not restrict local storage access:', error);
   }
   if (installed) console.log("Extension installed");
+  try {
+    // Runs on every update too (onInstalled), so an upgrade removes it at once.
+    await PortalDiscoveryAudit.removeLegacyToken();
+  } catch (error) {
+    console.warn('Could not remove legacy Portal token:', error);
+  }
   chrome.alarms.create('portal-discovery-audit-retry', { periodInMinutes: 15 });
   PortalDiscoveryAudit.flushPending({ automatic: true }).catch(error => console.warn('Portal retry setup failed:', error));
 }
@@ -173,6 +179,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   } else if (message.action === 'getPortalDiscoveryAuditUploadSetting') {
     PortalDiscoveryAudit.uploadSetting(String(message.resourceId || ''))
       .then(result => sendResponse({ success: true, result }))
+      .catch(error => sendResponse({ success: false, error: error.message }));
+  } else if (message.action === 'getPortalDiscoveryAuditConnectionState') {
+    // Metadata only: never the token. The popup renders from this state.
+    PortalDiscoveryAudit.getConnectionMetadata()
+      .then(metadata => sendResponse({ success: true, result: { state: metadata?.state || 'none' } }))
       .catch(error => sendResponse({ success: false, error: error.message }));
   } else if (message.action === 'setPortalDiscoveryAuditUploadEnabled') {
     PortalDiscoveryAudit.setUploadEnabled(String(message.resourceId || ''), Boolean(message.enabled))
