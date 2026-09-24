@@ -9,6 +9,10 @@ const PortalDiscoveryAudit = (() => {
   const STATUS_KEY = 'portalDiscoveryAuditStatus';
   const PROPERTY_PREFERENCES_KEY = 'portalDiscoveryAuditPropertyPreferences';
   const KNOWN_PROPERTIES_KEY = 'portalDiscoveryAuditKnownProperties';
+  // One Web Lock name for every read-modify-write of PENDING_KEY. The service
+  // worker and the options page each load this module; Web Locks are shared
+  // across same-origin extension contexts, so both serialise on this name.
+  const PENDING_LOCK = 'gsc-buddy:portal-pending-queue';
   const MAX_PENDING_BATCHES = 100;
   const MAX_ROWS = 100;
   const PROPERTY_CACHE_MS = 5 * 60 * 1000;
@@ -192,18 +196,42 @@ const PortalDiscoveryAudit = (() => {
     return scope && typeof scope === 'object' ? scope : {};
   }
 
-  async function bindLegacyPending(origin) {
-    if (!origin) return;
+  // Never call a lock-taking function from inside `task`: the lock is not
+  // re-entrant, so that would deadlock. Do not hold it across a network fetch.
+  function withPendingLock(task) {
+    return navigator.locks.request(PENDING_LOCK, task);
+  }
+
+  async function readPending() {
     const stored = await chrome.storage.local.get([PENDING_KEY]);
-    const pending = Array.isArray(stored[PENDING_KEY]) ? stored[PENDING_KEY] : [];
-    let changed = false;
-    pending.forEach(batch => {
-      if (batch && !batch.origin) {
-        batch.origin = origin;
-        changed = true;
-      }
+    return Array.isArray(stored[PENDING_KEY]) ? stored[PENDING_KEY] : [];
+  }
+
+  function bindLegacyPending(origin) {
+    if (!origin) return Promise.resolve();
+    return withPendingLock(async () => {
+      const pending = await readPending();
+      let changed = false;
+      pending.forEach(batch => {
+        if (batch && !batch.origin) {
+          batch.origin = origin;
+          changed = true;
+        }
+      });
+      if (changed) await chrome.storage.local.set({ [PENDING_KEY]: pending });
     });
-    if (changed) await chrome.storage.local.set({ [PENDING_KEY]: pending });
+  }
+
+  // Remove one acknowledged batch from a fresh read. Writing back a copy held
+  // across the POST would drop batches enqueued (or resurrect batches deleted)
+  // by another context meanwhile.
+  function removeDelivered(idempotencyKey) {
+    return withPendingLock(async () => {
+      const pending = await readPending();
+      const remaining = pending.filter(batch => batch?.idempotencyKey !== idempotencyKey);
+      if (remaining.length !== pending.length) await chrome.storage.local.set({ [PENDING_KEY]: remaining });
+      return remaining.length;
+    });
   }
 
   async function writeStatus(status) {
@@ -378,9 +406,11 @@ const PortalDiscoveryAudit = (() => {
   }
 
   async function clearPending() {
-    const stored = await chrome.storage.local.get([PENDING_KEY]);
-    const pending = Array.isArray(stored[PENDING_KEY]) ? stored[PENDING_KEY] : [];
-    await chrome.storage.local.remove([PENDING_KEY]);
+    const pending = await withPendingLock(async () => {
+      const current = await readPending();
+      await chrome.storage.local.remove([PENDING_KEY]);
+      return current;
+    });
     await writeStatus({ pending: 0, state: 'cleared', message: pending.length ? 'Pending Portal uploads deleted from this browser.' : 'No Portal uploads were pending.' });
     return { deleted: pending.length };
   }
@@ -399,38 +429,41 @@ const PortalDiscoveryAudit = (() => {
     // Portal accepts an owner-scoped audit-only inbox entry when the exact GSC
     // property has not been connected there yet. Do not preflight /properties:
     // Portal still needs an explicit Google OAuth connection before inspection.
-    const stored = await chrome.storage.local.get([PENDING_KEY]);
-    const pending = Array.isArray(stored[PENDING_KEY]) ? stored[PENDING_KEY] : [];
     const capturedAt = new Date().toISOString();
-    for (let offset = 0; offset < rows.length; offset += MAX_ROWS) {
-      if (pending.length >= MAX_PENDING_BATCHES) {
-        await chrome.storage.local.set({ [PENDING_KEY]: pending });
-        await writeStatus({ pending: pending.length, state: 'paused', message: 'Portal retry queue is full; CSV/JSON export remains available.' });
-        return;
+    const queued = await withPendingLock(async () => {
+      const pending = await readPending();
+      for (let offset = 0; offset < rows.length; offset += MAX_ROWS) {
+        if (pending.length >= MAX_PENDING_BATCHES) {
+          await chrome.storage.local.set({ [PENDING_KEY]: pending });
+          await writeStatus({ pending: pending.length, state: 'paused', message: 'Portal retry queue is full; CSV/JSON export remains available.' });
+          return false;
+        }
+        const chunk = rows.slice(offset, offset + MAX_ROWS)
+          .filter(row => row && typeof row.url === 'string' && row.url.trim() !== '')
+          .map(row => ({
+            url: row.url.trim(),
+            report_category: String(row.pageHeading || 'Page Indexing report').trim().slice(0, 256),
+            reported_last_crawled: row.lastCrawled == null ? null : String(row.lastCrawled).trim().slice(0, 128),
+          }));
+        if (chunk.length === 0) continue;
+        pending.push({
+          origin: connection.origin,
+          idempotencyKey: makeIdempotencyKey(),
+          body: {
+            source: 'gsc_page_indexing',
+            property_resource_id: resourceId,
+            queue_mode: connection.queueMode,
+            captured_at: capturedAt,
+            extension_version: chrome.runtime.getManifest().version,
+            rows: chunk,
+          },
+        });
       }
-      const chunk = rows.slice(offset, offset + MAX_ROWS)
-        .filter(row => row && typeof row.url === 'string' && row.url.trim() !== '')
-        .map(row => ({
-          url: row.url.trim(),
-          report_category: String(row.pageHeading || 'Page Indexing report').trim().slice(0, 256),
-          reported_last_crawled: row.lastCrawled == null ? null : String(row.lastCrawled).trim().slice(0, 128),
-        }));
-      if (chunk.length === 0) continue;
-      pending.push({
-        origin: connection.origin,
-        idempotencyKey: makeIdempotencyKey(),
-        body: {
-          source: 'gsc_page_indexing',
-          property_resource_id: resourceId,
-          queue_mode: connection.queueMode,
-          captured_at: capturedAt,
-          extension_version: chrome.runtime.getManifest().version,
-          rows: chunk,
-        },
-      });
-    }
-    await chrome.storage.local.set({ [PENDING_KEY]: pending });
-    await flushPending();
+      await chrome.storage.local.set({ [PENDING_KEY]: pending });
+      return true;
+    });
+    // Flush only after releasing the lock; flushPending takes it itself.
+    if (queued) await flushPending();
   }
 
   async function flushPending({ automatic = false } = {}) {
@@ -450,14 +483,18 @@ const PortalDiscoveryAudit = (() => {
     }
 
     await bindLegacyPending(connection.origin);
-    const refreshed = await chrome.storage.local.get([PENDING_KEY]);
-    pending.splice(0, pending.length, ...(Array.isArray(refreshed[PENDING_KEY]) ? refreshed[PENDING_KEY] : []));
 
     let delivered = 0;
+    let retained = 0;
     while (true) {
-      const batchIndex = pending.findIndex(batch => batch?.origin === connection.origin);
-      if (batchIndex < 0) break;
-      const batch = pending[batchIndex];
+      // Re-read every pass: other contexts may enqueue or delete meanwhile.
+      // Reading needs no lock; only writes back to PENDING_KEY do.
+      const pending = await readPending();
+      const batch = pending.find(item => item?.origin === connection.origin);
+      if (!batch) {
+        retained = pending.length;
+        break;
+      }
       try {
         const accepted = await request(connection.origin, connection.token, '/api/v1/index-monitor/discovery-audits', {
           method: 'POST',
@@ -471,21 +508,20 @@ const PortalDiscoveryAudit = (() => {
           await writeStatus({ pending: pending.length, state: 'inbox', message: 'Discovery evidence saved in Portal. Connect the property there to start its one-off audit.' });
         }
       } catch (error) {
-        await chrome.storage.local.set({ [PENDING_KEY]: pending });
+        // The failed batch was never removed, so it stays first for the retry.
         const authRequired = error && (error.status === 401 || error.status === 403);
         const message = authRequired
           ? 'Portal token was rejected or expired. Update the connection to retry.'
           : (error && error.message) || 'Portal upload will retry later.';
-        await writeStatus({ pending: pending.length, state: authRequired ? 'auth_required' : 'retrying', message });
-        return { delivered, pending: pending.length };
+        const remaining = (await readPending()).length;
+        await writeStatus({ pending: remaining, state: authRequired ? 'auth_required' : 'retrying', message });
+        return { delivered, pending: remaining };
       }
-      pending.splice(batchIndex, 1);
       delivered += 1;
       // Persist after every acknowledgement. If Chrome reaps the service
       // worker during the next fetch, the remaining first key is unchanged.
-      await chrome.storage.local.set({ [PENDING_KEY]: pending });
+      await removeDelivered(batch.idempotencyKey);
     }
-    const retained = pending.length;
     const message = retained
       ? `${retained} upload batch${retained === 1 ? '' : 'es'} retained for a different Portal connection.`
       : (delivered ? 'Discovery audits uploaded.' : 'No audit uploads pending.');
@@ -495,3 +531,6 @@ const PortalDiscoveryAudit = (() => {
 
   return { clearConnection, clearPending, enqueuePageIndexingRows, flushPending, getConnection, getConnectionMetadata, listUploadProperties, saveConnection, setUploadEnabled, testConnection, unlockConnection, uploadSetting };
 })();
+
+// Node test harness only; the service worker and options page use the global.
+if (typeof module === 'object' && module.exports) module.exports = PortalDiscoveryAudit;

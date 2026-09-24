@@ -243,8 +243,11 @@ and ensure an unsupported Google report URL can never stall the overall run.
 
 ## Ticket 9: Serialise the Portal upload queue so batches cannot be lost
 
-**Status:** Planned — found in review 2026-09-23; confirmed by reading, not yet
-reproduced.
+**Status:** Implemented — needs manual Chrome verification (service worker +
+options page flushing concurrently). The race was reproduced and fixed in node
+tests with a fake `chrome.storage`, fake `fetch` and an in-memory
+`navigator.locks` fake (`test/portal-upload-queue.test.cjs`); no browser run.
+Note: the code only chunks by 100 rows; no 48 KiB byte cap exists to preserve.
 
 **Problem:** `flushPending()` (`portal-discovery-audit.js:436`) reads the
 pending queue once, holds its own copy across each network `await`, and after
