@@ -2,10 +2,14 @@
 
 document.addEventListener('DOMContentLoaded', async () => {
 
-  function isPortalSessionUnlocked(profile, session) {
-    if (!profile?.verifiedAt) return false;
-    if (!profile.vault) return true;
-    return session?.portalDiscoveryAuditVaultKey?.origin === profile.origin;
+  // Ask the service worker: it owns the one definition of "unlocked". A
+  // pre-vault plaintext-token profile is 'needs_resave', never connected.
+  function portalConnectionState() {
+    return new Promise(resolve => {
+      chrome.runtime.sendMessage({ action: 'getPortalDiscoveryAuditConnectionState' }, response => {
+        resolve(!chrome.runtime.lastError && response?.success ? response.result.state : 'none');
+      });
+    });
   }
 
   // Connecting an optional Portal does not read Search Console data, so this
@@ -310,20 +314,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     const hint = document.getElementById('portalUploadToggleHint');
     const preference = document.getElementById('portalUploadPreference');
     const setupPrompt = document.getElementById('portalConnectionPrompt');
-    const connectionState = await chrome.storage.local.get(['portalDiscoveryAuditConnection']);
-    const profile = connectionState.portalDiscoveryAuditConnection;
-    const session = await chrome.storage.session.get(['portalDiscoveryAuditVaultKey']);
-    const hasVerifiedProfile = isPortalSessionUnlocked(profile, session);
-    preference.hidden = !hasVerifiedProfile;
-    setupPrompt.hidden = hasVerifiedProfile;
+    const connectionView = GscBuddyPortalPopup.view(await portalConnectionState());
+    preference.hidden = !connectionView.controls;
+    setupPrompt.hidden = connectionView.controls;
     const setupButton = setupPrompt.querySelector('button');
     const setupCopy = document.getElementById('portalConnectionPromptCopy');
-    if (!hasVerifiedProfile) {
-      const locked = Boolean(profile?.verifiedAt && profile.vault);
-      setupCopy.textContent = locked
-        ? 'Unlock your saved connection before uploads can resume.'
-        : 'Set up a dedicated connection now; after that, choose exactly which Search Console properties may upload.';
-      setupButton.textContent = locked ? 'Unlock Index Monitor' : 'Set up Index Monitor';
+    if (!connectionView.controls) {
+      setupCopy.textContent = connectionView.prompt;
+      setupButton.textContent = connectionView.button;
       return;
     }
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -339,9 +337,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         ? 'On by your choice: samples for this property will be sent to Portal.'
         : 'Off by default until you choose to send this property’s samples to Portal.';
     toggle.onchange = async () => {
-      toggle.disabled = true;
-      try { await portalMessage({ action: 'setPortalDiscoveryAuditUploadEnabled', resourceId, enabled: toggle.checked }); await refreshPortalUploadToggle(); }
-      finally { toggle.disabled = false; }
+      const saved = await GscBuddyPortalPopup.applyToggleChange(toggle, hint, setting.enabled,
+        enabled => portalMessage({ action: 'setPortalDiscoveryAuditUploadEnabled', resourceId, enabled }));
+      if (saved) await refreshPortalUploadToggle().catch(() => {});
     };
   }
   refreshPortalUploadToggle().catch(() => {});
@@ -837,7 +835,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const data = await chrome.storage.local.get([
       'totalUrls', 'crawledUrls', 'cumulativeUrlLength', 'isPaused', 'runMode', 'multiTasks',
       'currentProperty', 'currentPropertyIndex', 'currentPropertyReports', 'currentReportIndex',
-      'extensionRunStatus', 'portalDiscoveryAuditConnection', 'portalDiscoveryAuditStatus'
+      'extensionRunStatus', 'portalDiscoveryAuditStatus'
     ]);
 
     const isIndexMode = data.runMode === 'index';
@@ -887,21 +885,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     runStatus.textContent = data.extensionRunStatus || '';
 
     const portalStatus = data.portalDiscoveryAuditStatus;
-    const portalConnection = data.portalDiscoveryAuditConnection;
-    const session = await chrome.storage.session.get(['portalDiscoveryAuditVaultKey']);
     const portalLabel = document.getElementById('portalUploadStatus');
-    const hasVerifiedProfile = isPortalSessionUnlocked(portalConnection, session);
-    const hasSavedProfile = Boolean(portalConnection?.verifiedAt);
-    portalLabel.hidden = !hasSavedProfile;
+    const connectionView = GscBuddyPortalPopup.view(await portalConnectionState());
+    portalLabel.hidden = !connectionView.saved;
     document.getElementById('portalConnectionFooter').hidden = false;
-    document.getElementById('retryPortalUploads').hidden = !hasVerifiedProfile;
-    document.getElementById('portalConnectionFooter').textContent = hasSavedProfile
-      ? (hasVerifiedProfile ? 'Manage Index Monitor' : 'Unlock Index Monitor')
-      : 'Set up Index Monitor (optional)';
-    if (!hasSavedProfile) {
-      portalLabel.textContent = '';
-    } else if (!hasVerifiedProfile) {
-      portalLabel.textContent = 'Index Monitor: connection is locked. Unlock it to resume uploads.';
+    document.getElementById('retryPortalUploads').hidden = !connectionView.controls;
+    document.getElementById('portalConnectionFooter').textContent = connectionView.footer;
+    if (!connectionView.controls) {
+      portalLabel.textContent = connectionView.label;
     } else if (portalStatus?.message) {
       const pending = Number(portalStatus.pending || 0);
       portalLabel.textContent = `Index Monitor: ${portalStatus.message}${pending ? ` (${pending} batch${pending === 1 ? '' : 'es'} pending)` : ''}`;

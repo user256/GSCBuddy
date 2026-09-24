@@ -11,3 +11,4 @@ portal-discovery-audit.js
 property-groups.js
 portal-connection.html
 portal-connection-page.js
+portal-popup-state.js

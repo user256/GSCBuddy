@@ -112,7 +112,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       vaultPassphrase.placeholder = 'Enter the passphrase used when saving this connection';
       status.textContent = 'This connection is locked. Enter its vault passphrase and choose “Unlock saved connection” before uploads can resume.';
     } else if (existing.legacy) {
-      status.textContent = 'This older connection needs to be saved again with a new token and vault passphrase before it can upload.';
+      status.textContent = 'This older connection kept its token unencrypted, so that token is no longer used or kept. Paste a dedicated token, choose a vault passphrase and save before it can upload.';
     }
   }
   await renderPropertySettings();
