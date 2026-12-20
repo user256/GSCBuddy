@@ -320,3 +320,170 @@ in `chrome.storage.local` until the user saves the connection again.
 - A test with a legacy-shaped record: the popup reports it as locked or
   needing re-saving; after the migration no `token` field remains in storage;
   a failed toggle call leaves the checkbox unchanged.
+
+---
+
+## Ticket 11: Honour 429 Retry-After instead of parking the upload queue
+
+**Status:** Open
+
+**Context:** 2026-11-20, extension 1.1.1. A wettformat.com capture (17 chunks)
+followed by wentworth.global (4 chunks) exceeded Index Monitor's 20/min limit on
+`POST /discovery-audits`. `flushPending` stopped on the first `429`, showed
+"Too many requests (7 batches pending)" and waited for the 15-minute
+`portal-discovery-audit-retry` alarm; the user had to press Retry uploads.
+Portal ticket 4405 (user256/portal#2624) raises the route to 60/min, but a large
+multi-property capture can still exceed any fixed limit.
+
+**Acceptance criteria:**
+
+- On `429`, read `Retry-After` (seconds; default 60 if absent or invalid, cap at
+  300), keep the same batch and `Idempotency-Key`, wait, and continue the queue
+  in the same flush instead of returning.
+- Pace uploads to stay under the limit (for example at most one chunk per
+  second) so a normal capture never sees a 429.
+- The popup shows "Waiting N s for Index Monitor rate limit" rather than an
+  error while it backs off; 401/403 handling is unchanged.
+- If the service worker is reaped during the wait, the next alarm or popup open
+  resumes with the same first batch (no duplicate keys).
+- A unit test in `test/` covers 429 → wait → resend with the same key, and a
+  missing `Retry-After`.
+
+---
+
+## Ticket 12: Bulk removal URL entry
+
+**Status:** Live tested in Chromium (Codex/GPT-6); independent QA outstanding.
+
+Automated checks: 25 Node tests and release validation pass. On 2026-12-15, tested with 30 user-supplied milroysofsoho.com URLs: one initial test and a 29-URL automatic batch. Search Console showed 30 requests; the latest entries were processing. Fixed dialog selection and delayed confirmation discovered during the test. Independent QA remains outstanding.
+
+Allow large manually pasted URL lists to be queued for exact-URL temporary
+removal. Preserve drafts, validate and deduplicate input, use only covering
+properties, and make uncertain outcomes and outstanding URLs visible. Verify
+with automated checks and a live Search Console smoke test before release.
+
+---
+
+## Ticket 13: Push Page Indexing counts to Index Monitor
+
+**Status:** Open (filed 2026-12-20). Server half: Portal ticket 4553.
+
+**Purpose:** The index-counts run already scrapes indexed and not-indexed
+totals and the count per reason, for all pages and for submitted pages
+(`background.js` index counts). It writes a CSV only. None of this is in the
+Search Console API, so it is the most valuable data the extension can add.
+
+**Acceptance:**
+
+- After an index-counts run, each property's summary is queued for upload to
+  the Portal endpoint defined by Portal ticket 4553, through the existing
+  durable upload queue (Web Lock, retry, idempotency key).
+- The CSV export is unchanged and still works with no Portal connection.
+- Reasons are sent as Search Console displays them; nothing is dropped because
+  it is missing from the 14-entry map.
+- Node tests cover the payload mapping and chunking.
+
+---
+
+## Ticket 14: One-click pairing with Index Monitor
+
+**Status:** Open (filed 2026-12-20). Server half: Portal ticket 4554.
+
+**Purpose:** Connecting takes seven manual steps, and the vault passphrase must
+be re-entered after every Chrome restart. Replace the paste-a-token flow with
+pairing started from the popup.
+
+**Acceptance:**
+
+- "Send to Index Monitor" while unconnected starts pairing instead of opening
+  settings: the extension generates a one-time code and verifier, opens the
+  Portal Connect page, and collects a push-only token once the user approves.
+- The token never appears in a URL or on a Search Console page, and is used
+  only by the service worker.
+- The Portal origin is remembered after the first pairing; the host permission
+  is requested for that exact origin only.
+- A decision is recorded on the vault passphrase for a push-only token (ticket
+  8 assumed a full-scope token): either no passphrase for the narrow scope, or
+  unlock inline in the popup. The restart lockout must not remain.
+- The existing manual token flow stays available as a fallback.
+
+---
+
+## Ticket 15: Auto-match the active property and Google account
+
+**Status:** Open (filed 2026-12-20). Server half: Portal ticket 4555.
+
+**Purpose:** Remove the per-property toggle and the separate Claim step.
+
+**Acceptance:**
+
+- The active Search Console property is matched to an Index Monitor property
+  from `GET /properties` using the match rule the Portal documents, for
+  URL-prefix and domain properties.
+- The `/u/N` Google account is tied to the Portal's `google_account_email`, and
+  a mismatch is explained to the user, not silently uploaded to the wrong
+  property.
+- When the property is not in Index Monitor, the push creates or claims it as
+  Portal ticket 4555 allows, and the popup says the property is waiting for a
+  Google connection.
+
+---
+
+## Ticket 16: Request Indexing work queue from Index Monitor
+
+**Status:** Open (filed 2026-12-20). Server half: Portal ticket 4556.
+
+**Purpose:** Bulk Request Indexing needs the user to paste URLs, and outcomes
+stay in a local CSV. Index Monitor knows which URLs are worth requesting.
+
+**Acceptance:**
+
+- The popup can pull a bounded list of URLs for the active property from the
+  Portal and feed it to the existing indexing queue, within the per-property
+  daily quota ledger.
+- Each outcome (requested, quota exceeded, rejected, error) is pushed back.
+- Pasting URLs by hand still works.
+
+---
+
+## Ticket 17: Queue rows while disconnected or locked, then prompt
+
+**Status:** Open (filed 2026-12-20). Extension only.
+
+**Purpose:** `enqueuePageIndexingRows` returns silently when there is no
+connection or the vault is locked (`portal-discovery-audit.js:439`). Rows
+scraped in that state exist only in the CSV and can never be uploaded.
+
+**Acceptance:**
+
+- Rows captured while disconnected or locked are held in the durable queue,
+  bounded by the existing batch limit, with the oldest dropped first and the
+  drop counted.
+- The popup shows how many rows are waiting and offers Connect or Unlock.
+- Held rows upload after connecting or unlocking, with the same idempotency
+  keys they would have had.
+- A user who has never asked for Portal sync is not nagged: nothing is held
+  until they have used a Portal action once or chosen to connect.
+- Node tests cover hold, flush, overflow and the never-opted-in case.
+
+---
+
+## Ticket 18: Full Page Indexing drill-down capture
+
+**Status:** Open (filed 2026-12-20). Extension only.
+
+**Purpose:** Each drill-down yields only the rows first rendered; there is no
+pagination. Reasons outside the 14-entry `item_key` map are skipped silently,
+and the Indexed list is never drilled.
+
+**Acceptance:**
+
+- Drill-downs paginate to the report's limit (1,000 rows), with the existing
+  pause, resume, stop and 429 back-off.
+- Reasons are discovered from the links rendered on the report, as Crawl Stats
+  drill-downs already are; an unrecognised reason is captured under its
+  displayed label.
+- The Indexed list can be captured as an option.
+- When the expected table is not found the run fails closed with a "Search
+  Console layout changed" state and uploads nothing.
+- Extractors are tested against saved DOM fixtures.
