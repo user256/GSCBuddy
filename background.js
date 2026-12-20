@@ -1487,94 +1487,115 @@ function extractSitemapsFromPage() {
 // ── Removals Queue ───────────────────────────────────────────────────────────
 
 async function runRemovalQueue(tabId, urls, property, delayValue, uId = '0', properties = null) {
-  const allProps = (properties && properties.length) ? properties : (property ? [property] : []);
-  if (!urls || urls.length === 0 || allProps.length === 0) return;
-  
+  const allProps = property ? [property] : (properties || []);
+  if (!urls?.length || !allProps.length) return;
   const queue = [...new Set(urls)];
   const results = [];
-  await chrome.storage.local.set({ totalUrls: queue.length, crawledUrls: 0 });
+  const exhausted = new Set();
+  await chrome.storage.local.set({ totalUrls: queue.length, crawledUrls: 0, scrapedData: [], extensionRunStatus: '' });
 
-  let propIdx = 0;
-  let activeProp = allProps[propIdx];
-
-  outer:
   for (let i = 0; i < queue.length; i++) {
     if (stopScrapingFlag) break;
-    const urlToSubmit = queue[i];
-    
-    let success = false;
-    while (!success && propIdx < allProps.length) {
-      if (stopScrapingFlag) break outer;
-      
-      await chrome.storage.local.set({ currentProperty: activeProp, currentPropertyIndex: propIdx + 1, currentPropertyReports: queue.length, currentReportIndex: i + 1 });
-      await chrome.tabs.update(tabId, { url: `https://search.google.com/u/${uId}/search-console/removals?resource_id=${encodeURIComponent(activeProp)}` });
-      await waitForTabLoad(tabId);
-      await wait(delayValue);
-      
-      while (await checkPauseState()) await wait(1000);
-      
-      await chrome.scripting.executeScript({ target: { tabId }, func: clickNewRemovalRequest });
-      await wait(1500);
-      await chrome.scripting.executeScript({ target: { tabId }, func: submitRemovalUrl, args: [urlToSubmit] });
-      await wait(1500);
-      
-      const r = await chrome.scripting.executeScript({ target: { tabId }, func: checkRemovalOutcome });
-      const outcome = r?.[0]?.result || 'Failed';
-      
-      if (outcome.includes('Quota')) {
-        propIdx++;
-        if (propIdx >= allProps.length) {
-          results.push({ URL: urlToSubmit, Property: activeProp, Status: 'Failed: All properties at quota' });
-          break;
-        }
-        activeProp = allProps[propIdx];
-      } else {
-        success = true;
-        results.push({ URL: urlToSubmit, Property: activeProp, Status: outcome });
-      }
+    while (await checkPauseState()) {
+      if (stopScrapingFlag) break;
+      await wait(1000);
     }
-    
-    await chrome.storage.local.set({ crawledUrls: i + 1, results });
+    if (stopScrapingFlag) break;
+    const url = queue[i];
+    const candidates = eligibleProperties(url, allProps).filter(p => !exhausted.has(p));
+    let outcome = 'pending';
+    let used = '';
+    let detail = candidates.length ? '' : 'No available property covers this URL';
+    for (const prop of candidates) {
+      used = prop;
+      await chrome.storage.local.set({ currentProperty: prop, currentPropertyIndex: allProps.indexOf(prop) + 1, currentPropertyReports: queue.length, currentReportIndex: i + 1 });
+      try {
+        await chrome.tabs.update(tabId, { url: `https://search.google.com/u/${uId}/search-console/removals?resource_id=${encodeURIComponent(prop)}` });
+        await waitForTabLoad(tabId);
+        await wait(delayValue);
+        if (stopScrapingFlag) break;
+        const opened = await chrome.scripting.executeScript({ target: { tabId }, func: clickNewRemovalRequest });
+        if (!opened?.[0]?.result) { detail = 'Could not open the removal request'; break; }
+        await wait(1500);
+        const filled = await chrome.scripting.executeScript({ target: { tabId }, func: submitRemovalUrl, args: [url] });
+        if (!filled?.[0]?.result) { detail = 'Could not complete the exact-URL request dialog'; break; }
+        let result = 'unknown';
+        for (let attempt = 0; attempt < 20 && result === 'unknown'; attempt++) {
+          await wait(1000);
+          const checked = await chrome.scripting.executeScript({ target: { tabId }, func: checkRemovalOutcome, args: [url] });
+          result = checked?.[0]?.result || 'unknown';
+        }
+        if (result === 'quota') { exhausted.add(prop); detail = 'Search Console reported a quota limit'; continue; }
+        if (result === 'confirmed') { outcome = 'submitted'; detail = 'Search Console confirmed the request'; }
+        else detail = 'No confirmation received; check Search Console before retrying';
+      } catch (error) {
+        detail = `Could not check the request: ${error.message}`;
+      }
+      break;
+    }
+    if (stopScrapingFlag) break;
+    results.push({ url, property: used, status: outcome, detail });
+    await chrome.storage.local.set({ crawledUrls: i + 1, results, scrapedData: results });
+    // An ambiguous submission may have reached Google. Stop instead of making
+    // further unverified requests or silently resubmitting it.
+    if (detail.includes('No confirmation') || detail.startsWith('Could not')) {
+      await chrome.storage.local.set({ extensionRunStatus: `Stopped at URL ${i + 1}: ${detail}` });
+      break;
+    }
   }
-  
-  if (stopScrapingFlag) return;
-  chrome.runtime.sendMessage({ action: 'scrapingComplete' }).catch(() => {}); // popup may be closed
-  await chrome.storage.local.set({ started: false, isPaused: false });
+  const done = new Set(results.map(row => row.url));
+  for (const url of queue) if (!done.has(url)) results.push({ url, property: '', status: 'pending', detail: 'Not attempted' });
+  await chrome.storage.local.set({ results, scrapedData: results, started: false, isPaused: false });
+  if (!stopScrapingFlag) exportScrapedDataToCsv(results, `removal_requests-${getExportDomainName(urls)}-${todayKey()}.csv`);
+  chrome.runtime.sendMessage({ action: 'scrapingComplete' }).catch(() => {});
 }
 
 function clickNewRemovalRequest() {
   const btns = Array.from(document.querySelectorAll('div[role="button"]'));
   const newReqBtn = btns.find(b => b.innerText.includes('NEW REQUEST') || b.innerText.includes('New Request') || b.innerText.includes('New request'));
-  if (newReqBtn) newReqBtn.click();
+  if (!newReqBtn) return false;
+  newReqBtn.click();
+  return true;
 }
 
-function submitRemovalUrl(url) {
-  const inputs = Array.from(document.querySelectorAll('input[type="text"]'));
-  // Usually the first visible input is the URL field
-  const input = inputs.find(i => i.offsetParent !== null);
-  if (input) {
-    input.value = url;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+async function submitRemovalUrl(url) {
+  let dialog;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    dialog = Array.from(document.querySelectorAll('[role="dialog"]'))
+      .find(el => el.offsetParent !== null && el.getAttribute('aria-label') === 'New Request');
+    if (dialog) break;
+    await new Promise(resolve => setTimeout(resolve, 500));
   }
-  
-  // Click Next
-  setTimeout(() => {
-    const btns = Array.from(document.querySelectorAll('div[role="button"]'));
-    const nextBtn = btns.find(b => (b.innerText === 'Next' || b.innerText === 'NEXT') && b.offsetParent !== null);
-    if (nextBtn) nextBtn.click();
-    
-    // Click Submit
-    setTimeout(() => {
-      const submitBtn = Array.from(document.querySelectorAll('div[role="button"]')).find(b => (b.innerText === 'Submit Request' || b.innerText === 'SUBMIT REQUEST' || b.innerText === 'Submit request') && b.offsetParent !== null);
-      if (submitBtn) submitBtn.click();
-    }, 1000);
-  }, 500);
+  if (!dialog) return false;
+  const input = Array.from(dialog.querySelectorAll('input[type="text"]')).find(i => i.offsetParent !== null);
+  if (!input) return false;
+  // Do not assume Google's default is the exact-URL choice.
+  const choices = Array.from(dialog.querySelectorAll('[role="radio"], label'));
+  const exact = choices.find(el => /remove this url only/i.test(el.innerText || el.textContent || ''));
+  if (!exact) return false;
+  const radio = exact.matches('[role="radio"]') ? exact : exact.querySelector('[role="radio"]');
+  if (!radio) return false;
+  if (radio.getAttribute("aria-checked") !== "true") radio.click();
+  if (radio.getAttribute("aria-checked") !== "true") return false;
+  input.value = url;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  const button = (name) => Array.from(document.querySelectorAll('[role="button"], button'))
+    .find(el => el.offsetParent !== null && name.test((el.innerText || '').trim()));
+  const next = button(/^next$/i);
+  if (!next) return false;
+  next.click();
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  const submit = button(/^submit request$/i);
+  if (!submit) return false;
+  submit.click();
+  return true;
 }
 
-function checkRemovalOutcome() {
-  const toasts = Array.from(document.querySelectorAll('.O1u2P')); // standard google toast class
-  if (toasts.length > 0) return toasts[toasts.length - 1].innerText;
-  const dialogs = document.body.innerText;
-  if (dialogs.includes('Quota') || dialogs.includes('quota')) return 'Quota exceeded';
-  return 'Submitted';
+function checkRemovalOutcome(url) {
+  const text = document.body.innerText || '';
+  if (/quota/i.test(text)) return 'quota';
+  const rows = Array.from(document.querySelectorAll('tr, [role="row"]'));
+  if (rows.some(row => (row.innerText || '').includes(url) && /temporarily remove url/i.test(row.innerText || ''))) return 'confirmed';
+  const messages = Array.from(document.querySelectorAll('[role="alert"], [role="status"], .O1u2P'));
+  return messages.some(el => /request (?:was |has been )?(?:submitted|created)/i.test(el.innerText || '')) ? 'confirmed' : 'unknown';
 }

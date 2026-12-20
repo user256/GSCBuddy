@@ -747,6 +747,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch (e) { console.error(e); }
   });
 
+  const removalUrlsEl = document.getElementById('removalUrls');
+  const removalPropertyEl = document.getElementById('removalProperty');
+  const persistRemovalForm = () => chrome.storage.local.set({
+    removalFormDraft: { urls: removalUrlsEl.value, property: removalPropertyEl.value }
+  });
+  removalUrlsEl.addEventListener('input', persistRemovalForm);
+  removalPropertyEl.addEventListener('input', persistRemovalForm);
+  {
+    const { removalFormDraft, selectedOption } = await chrome.storage.local.get(['removalFormDraft', 'selectedOption']);
+    if (removalFormDraft) {
+      removalUrlsEl.value = removalFormDraft.urls || '';
+      removalPropertyEl.value = removalFormDraft.property || '';
+      if (!selectedOption && removalFormDraft.urls) selectOption('opt-removal');
+    }
+  }
+
   document.getElementById('loadRemovalQueue').addEventListener('click', async () => {
     const property = document.getElementById('removalProperty').value.trim();
     const { indexPropertyMap = [] } = await chrome.storage.local.get(['indexPropertyMap']);
@@ -755,7 +771,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     const text = document.getElementById('removalUrls').value.trim();
     if (!text) return alert('No URLs pasted.');
-    const urls = text.split('\n').map(u => u.trim()).filter(Boolean);
+    const lines = text.split(/\r?\n/).map(u => u.trim()).filter(Boolean);
+    const invalid = lines.find(u => {
+      try { const parsed = new URL(u); return !['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname || !!parsed.username || !!parsed.password; }
+      catch { return true; }
+    });
+    if (invalid) { removalUrlsEl.focus(); return alert(`Enter one full HTTP or HTTPS URL per line. Invalid entry: ${invalid.slice(0, 150)}`); }
+    const urls = [...new Set(lines)];
     await chrome.storage.local.set({
       initialUrls: urls, indexProperty: property, cumulativeUrlLength: 0, runMode: 'removal'
     });
@@ -838,11 +860,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       'extensionRunStatus', 'portalDiscoveryAuditStatus'
     ]);
 
-    const isIndexMode = data.runMode === 'index';
+    const isRemovalMode = data.runMode === 'removal';
+    const isIndexMode = data.runMode === 'index' || isRemovalMode;
     const isGrabDataMode = data.runMode === 'grab-data' || (data.runMode === 'multi' && data.multiTasks && data.multiTasks.some(t => t.startsWith('grab-')));
     const isCrawlStatsMode = data.runMode === 'crawl-stats' || (data.runMode === 'multi' && data.multiTasks && data.multiTasks.includes('crawl-stats'));
     document.querySelector('.big-stat-label').textContent =
-      isIndexMode ? 'Indexing requested' : isGrabDataMode ? 'Counts grabbed' : isCrawlStatsMode ? 'Stats grabbed' : 'URLs found';
+      isRemovalMode ? 'Removal requests checked' : isIndexMode ? 'Indexing requested' : isGrabDataMode ? 'Counts grabbed' : isCrawlStatsMode ? 'Stats grabbed' : 'URLs found';
     document.getElementById('topBlockLabel').textContent = (isIndexMode || isCrawlStatsMode) ? 'URLs' : 'Properties';
     document.getElementById('bottomBlockLabel').textContent =
       isIndexMode ? 'Submitting via' : 'Current property';
@@ -940,6 +963,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       'currentTaskIndex',
       'extensionRunStatus',
       'indexFormDraft',
+      'removalFormDraft',
       'indexProperty',
       'indexRunSummary',
       'initialUrls',
@@ -955,6 +979,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     ]);
     showPage(1);
     indexUrlsEl.value = '';
+    removalUrlsEl.value = '';
+    removalPropertyEl.value = '';
     selectOption('opt-gsc');
   });
 

@@ -54,3 +54,14 @@ The report preserves its limits: Crawl Stats is a representative request
 sample, not a complete crawl log; a missing sitemap match is a review lead;
 and a 3xx row does not establish the redirect destination. The audit does not
 open sampled URLs, fetch them, or send the report to Portal.
+
+### Bulk temporary removals
+
+Select **Bulk URL Removal**, paste one full HTTP or HTTPS URL per line, and
+enter a Search Console property or auto-map properties. The list is saved in
+this browser while the popup is closed; duplicates are removed when the queue
+is loaded. Requests use Google’s exact-URL option and are temporary; Google says it also
+affects HTTP/HTTPS and www/non-www variations of that URL. The results
+CSV lists submitted and pending URLs. If Google does not provide a readable
+confirmation, the run stops and marks the URL pending: check Search Console
+before retrying it. Google controls quotas and its interface can change.

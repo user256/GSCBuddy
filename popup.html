@@ -380,12 +380,13 @@
             <div class="field-hint" id="mapStatusRemoval">No map loaded.</div>
           </div>
           <div class="field">
-            <label>Single property <span style="font-weight:400;text-transform:none;letter-spacing:0">(fallback)</span></label>
+            <label for="removalProperty">Single property <span style="font-weight:400;text-transform:none;letter-spacing:0">(fallback)</span></label>
             <input type="text" id="removalProperty" placeholder="sc-domain:example.com">
           </div>
           <div class="field">
-            <label>URLs to remove (Exact Match only)</label>
-            <textarea id="removalUrls" rows="4" placeholder="Paste URLs here, one per line."></textarea>
+            <label for="removalUrls">URLs to remove (exact URL only)</label>
+            <textarea id="removalUrls" rows="8" aria-describedby="removalHelp" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="https://example.com/page"></textarea>
+            <div class="field-hint" id="removalHelp">Paste one full URL per line. Duplicate URLs are removed. These are temporary requests; Google also affects HTTP/HTTPS and www/non-www variants.</div>
           </div>
           <button class="btn btn-primary btn-full" id="loadRemovalQueue">Load queue</button>
         </div>
